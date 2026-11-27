@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import time
 
+from . import layout
 from . import fsutil
 from .guard import ProtectedPathError
 
@@ -170,13 +171,14 @@ def backup_task(ctx, task) -> bool:
         task.note = "no capture date"
         return False
     y, m, dd, how = d
-    ddir = s.camera / y / m / dd
     name = os.path.basename(src)
     base, ext = os.path.splitext(name)
+    model = camera_model(ctx.exif(), src) if s.camera_layout == "model" else ""
+    ddir = s.camera / layout.camera_dir(model, name, y, m, dd, s.camera_layout)
     task.step = "archiving"
     with ctx.camera_lock:                       # one original at a time
         try:
-            dest, status = _allocate(ctx, src, ddir, base, ext, task.size)
+            dest, status = _allocate(ctx, src, ddir, base, ext, task.size, rename=s.camera_layout == "model")
         except OSError as e:
             log.error("backup", f"cannot inspect the archive: {e}", src)
             return False
@@ -194,6 +196,11 @@ def backup_task(ctx, task) -> bool:
                 return False
             task.note = "already archived (identical)"
             return True
+        if status == "renamed":
+            # Month folders: a different original of another day already holds the name -> next free _N name.
+            log.info("backup", f"name taken in {os.path.relpath(ddir, s.camera)} by a different file: "
+                               f"archived as {os.path.basename(dest)}", src)
+            task.note = f"archived as {os.path.basename(dest)}"
         os.makedirs(ddir, exist_ok=True)
         try:
             if fsutil.same_filesystem(src, ddir):
@@ -226,11 +233,23 @@ def backup_task(ctx, task) -> bool:
     return True
 
 
-def _allocate(ctx, src, ddir, base, ext, size):
+def camera_model(pool, path) -> str:
+    """Archive folder name of the camera that took this file (model, else maker, else Unknown)."""
+    tags = {}
+    for line in pool.run(["-s", "-Make", "-Model", os.fspath(path)]).splitlines():
+        k, sep, v = line.partition(":")
+        if sep:
+            tags[k.strip()] = v.strip()
+    return layout.model_folder(tags.get("Make"), tags.get("Model"))
+
+
+def _allocate(ctx, src, ddir, base, ext, size, rename=False):
     """(path, status) for an original that is to enter the archive.
 
     "identical": the same bytes are already archived (under the plain name or an old "_N" twin) -> the inbox copy
-    is redundant.  "collision": the plain name belongs to a different file.  "new": the plain name is free."""
+    is redundant.  "collision": the plain name belongs to a different file.  "new": the plain name is free.
+    "renamed" (rename=True, the month-folder layout): the plain name belongs to a different file, so the original
+    goes in under the first free "_N" name."""
     plain = os.path.join(ddir, f"{base}{ext}")
     if not os.path.lexists(plain):
         return plain, "new"
@@ -247,6 +266,8 @@ def _allocate(ctx, src, ddir, base, ext, size):
             pass
         i += 1
         cand = os.path.join(ddir, f"{base}_{i}{ext}")
+    if rename:
+        return cand, "renamed"
     return plain, "collision"
 
 

@@ -357,6 +357,11 @@ ATOMIC_PUBLISH="${ATOMIC_PUBLISH:-1}"
 #   header the old check: the container header reports a duration / dimensions.
 SOURCE_DELETE_CHECK="${SOURCE_DELETE_CHECK:-full}"
 
+# Photo library folders: day = PHOTOS/YYYY-MM-DD, month = PHOTOS/YYYY/MM (both libraries).
+LIBRARY_PHOTO_LAYOUT="${LIBRARY_PHOTO_LAYOUT:-day}"
+# Camera archive folders: date = CAMERA/YYYY/MM/DD, model = CAMERA/<model>/<RAW|JPEG|Videos>/YYYY/MM.
+CAMERA_LAYOUT="${CAMERA_LAYOUT:-date}"
+
 # Capture date of photos / videos (read_photo_date in metadata.sh, capture_date in mediasync/probe.py):
 #   DATE_VIDEO_LOCAL_TIME=1            Apple videos use Keys:CreationDate (local time) before the UTC CreateDate
 #   DATE_ARCHIVE_FOLDER_FOR_UNDATED=1  a file without a capture date that is already in CAMERA/YYYY/MM/DD keeps that date

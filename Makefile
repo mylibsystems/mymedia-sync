@@ -31,8 +31,11 @@ MODE  ?= move
 FILE  ?=
 TIER  ?= desktop
 
+# Commit message for `make release` (Conventional Commits: feat -> minor, fix -> patch).
+MSG   ?= fix: release local changes
+
 .PHONY: run ingest verify dry-run test legacy-sync help setup check doctor build-ffmpeg sync camera downloads music movies tv photos \
-        playlist backup transfer convert clean-raw stop
+        playlist backup transfer convert clean-raw stop release bump dist dist-check tag-baseline
 
 # ---------------------------------------------------------------------------
 run: ## Run the whole pipeline: scan/verify > ingest > backup > desktop > portable (settings.toml)
@@ -50,10 +53,39 @@ ingest: ## Only copy CAMERA + UNSORTED from the router to the local disk (copy o
 	@python3 -m mediasync --ingest-only
 
 test: ## Run the Python test-suite (safety, UI layout, end-to-end, audio verification)
-	@python3 -m unittest tests_py.test_safety tests_py.test_ui_layout tests_py.test_e2e tests_py.test_audio_verify tests_py.test_repair tests_py.test_counters tests_py.test_space tests_py.test_publish tests_py.test_dates tests_py.test_rotation
+	@python3 -m unittest tests_py.test_safety tests_py.test_ui_layout tests_py.test_e2e tests_py.test_audio_verify tests_py.test_repair tests_py.test_counters tests_py.test_space tests_py.test_publish tests_py.test_dates tests_py.test_rotation tests_py.test_layout tests_py.test_camera_layout
 
 legacy-sync: ## The old bash-only pipeline (fallback)
 	@bash "$(ROOT)/sync.sh" $(MP)
+
+# ---- Release ---------------------------------------------------------------
+release: ## Commit every change and push to master; GitHub Actions tests, bumps, builds and releases [MSG="feat: ..."]
+	@git add -A
+	@git diff --cached --quiet || git commit -q -m "$(MSG)"
+	git pull --rebase --tags origin master
+	git push origin HEAD:master
+	@echo "Pushed. Watch the release: https://github.com/mylibsystems/mymedia-sync/actions/workflows/release.yml"
+
+bump: ## Bump the version from the Conventional Commits, update CHANGELOG.md and tag (needs commitizen; CI runs it)
+	cz bump --yes
+
+dist: ## Build dist/mymedia-sync-<version>.tar.gz (git archive of HEAD) and its sha256
+	@v=$$(sed -n 's/^__version__ = "\(.*\)"/\1/p' mediasync/__init__.py); mkdir -p dist; \
+	git archive --format=tar.gz --prefix=mymedia-sync-$$v/ -o dist/mymedia-sync-$$v.tar.gz HEAD; \
+	(cd dist && sha256sum mymedia-sync-$$v.tar.gz > mymedia-sync-$$v.tar.gz.sha256); \
+	echo "built dist/mymedia-sync-$$v.tar.gz"
+
+dist-check: ## Unpack the tarball into dist/check and smoke-test it (checksum, version, help, imports)
+	@v=$$(sed -n 's/^__version__ = "\(.*\)"/\1/p' mediasync/__init__.py); \
+	(cd dist && sha256sum -c mymedia-sync-$$v.tar.gz.sha256) && \
+	mkdir -p dist/check && tar xzf dist/mymedia-sync-$$v.tar.gz --overwrite -C dist/check && \
+	cd dist/check/mymedia-sync-$$v && test "$$(python3 -m mediasync --version)" = "$$v" && \
+	$(MAKE) -s help >/dev/null && python3 -c "import mediasync.pipeline, mediasync.layout, mediasync.native" && \
+	echo "dist-check OK ($$v)"
+
+tag-baseline: ## One-time: tag v1.0.0 so version bumps ignore the history before automation
+	git tag -a v1.0.0 -m "baseline: pre-automation release" 6845310 || echo "v1.0.0 already exists"
+	git push origin v1.0.0
 
 help: ## Show this help
 	@echo "MyMedia Sync — pipeline orchestrator"

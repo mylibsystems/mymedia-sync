@@ -12,13 +12,14 @@ import re
 import subprocess
 import threading
 
+from . import layout
+
 _DATE_RE = re.compile(r"^[12][0-9]{3}:[01][0-9]:[0-3][0-9]$")
 _FN_SEP = re.compile(r"([12][0-9]{3})[._-]([01][0-9])[._-]([0-3][0-9])")
 _FN_COMPACT = re.compile(r"([12][0-9]{3})([01][0-9])([0-3][0-9])")
 
 # Name date: year 1990-2099, a real month and day, not part of a longer number (same rule as _date_from_name).
 _FN_DATE = re.compile(r"(?<!\d)(199\d|20\d\d)[._-]?(0[1-9]|1[0-2])[._-]?(0[1-9]|[12]\d|3[01])(?!\d)")
-_ARCHIVE_DAY = re.compile(r"^([12]\d{3})/(0[1-9]|1[0-2])/(0[1-9]|[12]\d|3[01])/")
 
 # [dates] in settings.toml (configure() below); the defaults are the behaviour described in the README.
 OPTIONS = {"video_local_time": True, "archive_folder_for_undated": True, "name_before_file_date": True}
@@ -123,9 +124,9 @@ def capture_date(path, pool: ExifPool, archive_root=None) -> tuple[str, str, str
     src = "embedded metadata"
     if dt is None and archive_root is not None and OPTIONS["archive_folder_for_undated"]:
         root = os.fspath(archive_root).rstrip("/") + "/"
-        m = _ARCHIVE_DAY.match(path[len(root):]) if path.startswith(root) else None
-        if m:
-            dt, src = f"{m.group(1)}:{m.group(2)}:{m.group(3)}", "archive folder"
+        ad = layout.archive_date(path[len(root):]) if path.startswith(root) else None
+        if ad:
+            dt, src = f"{ad[0]}:{ad[1]}:{ad[2]}", "archive folder"
     if dt is None and OPTIONS["name_before_file_date"]:
         m = _FN_DATE.search(os.path.basename(path))
         if m:

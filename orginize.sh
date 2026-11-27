@@ -414,6 +414,29 @@ nfs_path() {
 # library, so later steps read it from there and never try to delete it.
 _ARCHIVED_PATH=""
 
+# Archive folder name of the camera that took a file: model, else maker, else Unknown (= layout.model_folder).
+camera_model_folder() {
+    local v
+    for v in "$(exiftool -q -q -s3 -Model -- "$1" 2>/dev/null | head -1)" \
+             "$(exiftool -q -q -s3 -Make -- "$1" 2>/dev/null | head -1)"; do
+        v="$(printf '%s' "$v" | tr -s '[:space:]' ' ' | sed -E 's#[/\\:*?"<>|[:cntrl:]]+#-#g; s/^[ .-]+//; s/[ .-]+$//')"
+        [[ -n "$v" ]] && { printf '%s' "${v:0:80}"; return 0; }
+    done
+    printf 'Unknown'
+}
+
+# RAW | JPEG | Videos = layout.type_folder (fsutil.RAW_EXT + ori, fsutil.VIDEO_EXT; tests_py/test_camera_layout checks it)
+CAMERA_RAW_EXT=" 3fr arw cr2 cr3 crw dcr dng erf fff gpr iiq kdc mrw nef nrw orf ori pef ptx raf rw2 rwl srw x3f "
+CAMERA_VIDEO_EXT=" 3g2 3gp asf avc avi divx dv flv insv m2t m2ts m2v m4v mkv mod mov mp4 mpeg mpg mts mxf ogv tod ts vob webm wmv "
+camera_type_folder() {
+    local n="${1##*/}" e=""
+    [[ "$n" == *.* ]] && e="${n##*.}"
+    e="${e,,}"
+    if [[ -n "$e" && "$CAMERA_RAW_EXT" == *" $e "* ]]; then printf 'RAW'
+    elif [[ -n "$e" && "$CAMERA_VIDEO_EXT" == *" $e "* ]]; then printf 'Videos'
+    else printf 'JPEG'; fi
+}
+
 archive_camera_original() {
     local src="$1"
     _ARCHIVE_OK=1
@@ -425,6 +448,9 @@ archive_camera_original() {
         return 0
     fi
     local dir="${DESKTOP_CAMERA_ROOT}/${DATE_YEAR}/${DATE_MONTH}/${DATE_DAY}"
+    # CAMERA_LAYOUT=model: CAMERA/<model>/<RAW|JPEG|Videos>/YYYY/MM (same rule as mediasync/layout.py)
+    [[ "${CAMERA_LAYOUT:-date}" == "model" ]] && \
+        dir="${DESKTOP_CAMERA_ROOT}/$(camera_model_folder "$src")/$(camera_type_folder "$src")/${DATE_YEAR}/${DATE_MONTH}"
     local name base ext cand i=0 partial attempt
     name="$(basename "$src")"
     base="${name%.*}"; ext="${name##*.}"
@@ -542,12 +568,12 @@ orginizeByDate() {
     fi
     [[ -n "$_ARCHIVED_PATH" ]] && file="$_ARCHIVED_PATH"
 
-    # Desktop: flat YYYY-MM-DD folder (same as portable) — consistent browsing across both libraries.
-    # Portable: flat YYYY-MM-DD folder — Walkman photo browser only shows
-    # one subfolder level, so all photos for a day must sit directly inside
-    # a single folder (e.g. PICTURES/2006-12-16/photo.jpg).
+    # Same folder in both libraries. LIBRARY_PHOTO_LAYOUT ([layout] library_photos):
+    #   day   = flat YYYY-MM-DD folder (the original layout; the Walkman photo browser shows one level)
+    #   month = YYYY/MM folder
     local desktop_rel_dir="${DATE_YEAR}-${DATE_MONTH}-${DATE_DAY}"
-    local portable_rel_dir="${DATE_YEAR}-${DATE_MONTH}-${DATE_DAY}"
+    [[ "${LIBRARY_PHOTO_LAYOUT:-day}" == "month" ]] && desktop_rel_dir="${DATE_YEAR}/${DATE_MONTH}"
+    local portable_rel_dir="$desktop_rel_dir"
     local base_name filename
     base_name="$(basename "${file%.*}")"
     if (( is_video )); then

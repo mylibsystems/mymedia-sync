@@ -65,3 +65,20 @@ apply = true
 keep_originals = true
 # Remove the file manager's cached thumbnail of a rotated video so a fresh one is drawn.
 refresh_thumbnails = true
+
+[layout]
+# Photo library folders, the same in LIBRARY.DESKTOP and LIBRARY.PORTABLE:
+#   "day"   = PHOTOS/YYYY-MM-DD/<name>   (the original layout; the Walkman photo browser shows one folder level)
+#   "month" = PHOTOS/YYYY/MM/<name>
+# Changing it on an existing library: python3 tools/migrate_library_layout.py --apply (moves the files and the
+# sync state, nothing is rebuilt). The sync refuses to run while the library and this setting disagree.
+library_photos = "month"
+# Camera archive folders (CAMERA/):
+#   "date"  = CAMERA/YYYY/MM/DD/<name>             (the original layout)
+#   "model" = CAMERA/<model>/<type>/YYYY/MM/<name> <model> = camera model, else maker, else Unknown;
+#                                                  <type> = RAW (RW2, ORF, ORI, DNG ...), Videos (MP4, MOV, MTS ...),
+#                                                  JPEG (every other image: JPG, JPEG, HEIC, PNG ...)
+# In the month folders a different original of another day with the same name is archived as <name>_N.
+# Changing it on an existing archive: python3 tools/migrate_camera_layout.py --apply (close digiKam first; it
+# rescans the new folders). The sync refuses to run while the archive and this setting disagree.
+camera = "model"

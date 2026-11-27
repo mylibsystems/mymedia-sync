@@ -1,0 +1,108 @@
+name: Release
+
+# Every push to master is a release candidate (`make release` commits and pushes). The test-suite
+# runs first; then, if the Conventional Commits since the last tag call for a new version
+# (feat → minor, fix → patch, breaking → major), commitizen bumps it in .cz.toml and
+# mediasync/__init__.py, updates CHANGELOG.md, tags v<version> and pushes the bump commit back.
+# The source tarball (make dist: git archive of the tagged tree + sha256) is built at that
+# version, unpacked and smoke-tested (make dist-check), and a GitHub Release v<version> carries it.
+#
+# A push whose HEAD is already tagged skips the bump and releases that tag. A push with nothing
+# releasable (docs, chore) only runs the tests. "Run workflow" (workflow_dispatch) builds and
+# checks the tarball of the current version without bumping or releasing.
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write # push the bump commit + tag, create the release
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }} # the branch, not a detached HEAD, so the bump can be pushed back
+          fetch-depth: 0 # full history + tags for commitizen
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install the media tools and commitizen
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg flac libimage-exiftool-perl imagemagick
+          python -m pip install -q commitizen
+
+      - name: Tests
+        run: make test
+
+      - name: Decide what this run does
+        id: plan
+        run: |
+          current="$(cz version -p)"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            action=dry
+          elif [ "$(git describe --tags --exact-match HEAD 2>/dev/null || true)" = "v$current" ]; then
+            action=tagged
+          elif cz bump --dry-run --yes; then
+            action=bump
+          else
+            action=none
+          fi
+          echo "action=$action" >> "$GITHUB_OUTPUT"
+          echo "::notice::action=$action (version before this run: $current)"
+
+      - name: Bump the version, tag and push the bump commit
+        if: steps.plan.outputs.action == 'bump'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          make bump
+          git push origin HEAD:${{ github.ref_name }}
+          git push origin --tags
+
+      - name: Build and check the source tarball at this version
+        if: steps.plan.outputs.action != 'none'
+        run: make dist dist-check
+
+      - name: Keep the build as a workflow artifact
+        if: steps.plan.outputs.action != 'none'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mymedia-sync-${{ github.sha }}
+          path: dist/mymedia-sync-*
+          if-no-files-found: error
+
+      - name: Publish the GitHub Release
+        if: steps.plan.outputs.action == 'bump' || steps.plan.outputs.action == 'tagged'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(cz version -p)"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "Release v$version already exists, nothing to publish."
+            exit 0
+          fi
+          cz changelog "v$version" --dry-run > release_notes.md || true
+          [ -s release_notes.md ] || echo "Release v$version" > release_notes.md
+          {
+            echo
+            echo "## Install"
+            echo
+            echo '```bash'
+            echo "tar xzf mymedia-sync-$version.tar.gz && cd mymedia-sync-$version"
+            echo "make setup && make check"
+            echo '```'
+          } >> release_notes.md
+          gh release create "v$version" dist/mymedia-sync-* --title "v$version" --notes-file release_notes.md

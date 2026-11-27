@@ -7,6 +7,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import layout
+
 try:
     import tomllib
 except ImportError:  # Python < 3.11
@@ -24,6 +26,7 @@ DEFAULTS = {
     "repair": {"enabled": True, "music_sources": []},
     "rotation": {"apply": True, "keep_originals": True, "refresh_thumbnails": True},
     "dates": {"video_local_time": True, "archive_folder_for_undated": True, "name_before_file_date": True},
+    "layout": {"library_photos": "day", "camera": "date"},
 }
 
 
@@ -85,6 +88,8 @@ class Settings:
     date_video_local_time: bool = True
     date_archive_folder_for_undated: bool = True
     date_name_before_file_date: bool = True
+    library_photos: str = "day"
+    camera_layout: str = "date"
     repair_enabled: bool = True
     repair_music_sources: tuple = ()
     repo: Path = REPO
@@ -167,6 +172,8 @@ class Settings:
             "DATE_VIDEO_LOCAL_TIME": "1" if self.date_video_local_time else "0",
             "DATE_ARCHIVE_FOLDER_FOR_UNDATED": "1" if self.date_archive_folder_for_undated else "0",
             "DATE_NAME_BEFORE_FILE_DATE": "1" if self.date_name_before_file_date else "0",
+            "LIBRARY_PHOTO_LAYOUT": self.library_photos,
+            "CAMERA_LAYOUT": self.camera_layout,
             "SYNC_AUTOTEE": "0",
             "MEDIASYNC_DIRS_READY": "1",          # the app creates the folders once; workers skip mkdir
             "MAX_PARALLEL_JOBS": str(self.n_workers),
@@ -191,6 +198,7 @@ def load(path: str | os.PathLike | None = None) -> Settings:
     rep = cfg.get("repair", {})
     dat = cfg.get("dates", {})
     rot = cfg.get("rotation", {})
+    lay = cfg.get("layout", {})
     srcs = rep.get("music_sources") or []
     if isinstance(srcs, str):
         srcs = [srcs]
@@ -218,6 +226,8 @@ def load(path: str | os.PathLike | None = None) -> Settings:
         date_video_local_time=bool(dat.get("video_local_time", True)),
         date_archive_folder_for_undated=bool(dat.get("archive_folder_for_undated", True)),
         date_name_before_file_date=bool(dat.get("name_before_file_date", True)),
+        library_photos=layout.normalize(lay.get("library_photos", "day")),
+        camera_layout=layout.normalize_camera(lay.get("camera", "date")),
         repair_enabled=bool(rep.get("enabled", True)),
         repair_music_sources=tuple(str(x) for x in srcs if str(x).strip()),
         settings_file=used,
@@ -227,6 +237,15 @@ def load(path: str | os.PathLike | None = None) -> Settings:
 def validate(s: Settings) -> list[str]:
     """Return a list of blocking problems (empty list = good to run)."""
     problems: list[str] = []
+    wrong = layout.camera_foreign_dirs(s.camera, s.camera_layout)
+    if wrong:
+        problems.append(f"{s.camera} still has folders of the other camera layout ({', '.join(wrong)} ...) but "
+                        f"[layout] camera = \"{s.camera_layout}\": run tools/migrate_camera_layout.py first")
+    for tier in (s.desktop("PHOTOS"), s.portable("PHOTOS")):
+        wrong = layout.foreign_dirs(tier, s.library_photos)
+        if wrong:
+            problems.append(f"{tier} still has folders of the other photo layout ({", ".join(wrong)} ...) but "
+                            f"[layout] library_photos = \"{s.library_photos}\": run tools/migrate_library_layout.py first")
     if s.inputs_on_router and not s.allow_router_inputs:
         problems.append(
             "No local disk configured: set [paths] local_root in settings.toml "

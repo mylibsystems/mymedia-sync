@@ -126,14 +126,14 @@ class RotationTests(unittest.TestCase):
         log = types.SimpleNamespace(info=lambda *a, **k: events.append(("info", a)), warn=lambda *a, **k: events.append(("warn", a)),
                                     error=lambda *a, **k: events.append(("error", a)), record=lambda *a, **k: None)
         s = types.SimpleNamespace(rotation_apply=True, rotation_keep_originals=True, rotation_refresh_thumbnails=False,
-                                  camera=self.cam, local_root=self.d / "local",
+                                  library_photos="day", camera=self.cam, local_root=self.d / "local",
                                   desktop=lambda lib: self.d / "router/LIBRARY.DESKTOP" / lib,
                                   portable=lambda lib: self.d / "router/LIBRARY.PORTABLE" / lib)
         fake = types.SimpleNamespace(
             s=s, st=types.SimpleNamespace(message=""), stop=threading.Event(), log=log,
             inv=types.SimpleNamespace(camera=list(fsutil.scan_tree(self.cam))),
             ctx=types.SimpleNamespace(state=state, guard=self.guard, verifier=types.SimpleNamespace(forget=lambda p: None)))
-        fake._drop_outputs = lambda rel, built: Pipeline._drop_outputs(fake, rel, built)
+        fake._drop_outputs = lambda rel, built, dates=None: Pipeline._drop_outputs(fake, rel, built, dates)
         fake._remove_damaged = lambda path, why: Pipeline._remove_damaged(fake, path, why)
         Pipeline.phase_rotate(fake)
         self.assertEqual([e for e in events if e[0] == "error"], [])

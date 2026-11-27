@@ -17,6 +17,7 @@ from . import fsutil, native, rotation
 from .config import REPO, SOURCE_TYPES
 from .engine import Engine
 from .guard import Guard, ProtectedPathError
+from . import layout
 from .repair import Repairer
 from .inventory import Verifier, is_output_media, portable_rel, scan_inventory, Inventory
 from .logs import RunLog
@@ -373,12 +374,13 @@ class Pipeline:
         for it in items:
             stem = os.path.splitext(os.path.basename(it.rel))[0]
             ext = "m4v" if it.kind == "video" else "jpg"
-            it.plain_rel = f"{it.y}-{it.m}-{it.d}/{stem}.{ext}"
+            folder = layout.photo_dir(it.y, it.m, it.d, self.s.library_photos)
+            it.plain_rel = f"{folder}/{stem}.{ext}"
             out = built.get(it.rel) or it.plain_rel
             if out not in desk and it.plain_rel in desk:
                 out = it.plain_rel
             if out not in desk:
-                variants = [f"{it.y}-{it.m}-{it.d}/{stem}_{n}.{ext}" for n in range(1, 10)]
+                variants = [f"{folder}/{stem}_{n}.{ext}" for n in range(1, 10)]
                 hit = next((v for v in variants if v in desk), None)
                 if hit and it.rel not in built:
                     out, it.note = hit, "variant name"
@@ -591,6 +593,7 @@ class Pipeline:
         st.message = f"Checking {len(todo):,} archive videos for a rotation set in digiKam…"
         self.log.info("rotate", f"{len(todo)} archive videos to check")
         built = ctx.state.load_built()
+        dates = ctx.state.load_dates()
         done = failed = 0
         for i in range(0, len(todo), 300):
             if self.stop.is_set():
@@ -619,7 +622,7 @@ class Pipeline:
                     self.log.error("rotate", f"rotation not written: {detail}", path)
                     continue
                 done += 1
-                self._drop_outputs(rel, built)
+                self._drop_outputs(rel, built, dates)
                 if s.rotation_refresh_thumbnails:
                     rotation.drop_thumbnails(path)
                 self.log.info("rotate", f"{detail} written, as set in digiKam; library copies will be rebuilt", path)
@@ -634,12 +637,13 @@ class Pipeline:
         if done or failed:
             self.log.info("rotate", f"{done} video(s) rotated, {failed} failed")
 
-    def _drop_outputs(self, rel: str, built: dict) -> None:
+    def _drop_outputs(self, rel: str, built: dict, dates: dict | None = None) -> None:
         """Remove the desktop and portable copies made from an archive file that has just changed."""
-        y, m, d = (rel.split("/") + ["", "", ""])[:3]
+        c = (dates or {}).get(rel)
+        y, m, d = (c[2], c[3], c[4]) if c else (layout.archive_date(rel) or ("", "", ""))
         stem = os.path.splitext(os.path.basename(rel))[0]
         ext = "m4v" if fsutil.classify(rel) == "video" else "jpg"
-        for out in {built.get(rel) or "", f"{y}-{m}-{d}/{stem}.{ext}"} - {""}:
+        for out in {built.get(rel) or "", f"{layout.photo_dir(y, m, d, self.s.library_photos)}/{stem}.{ext}"} - {""}:
             for lib_root in (self.s.desktop("PHOTOS"), self.s.portable("PHOTOS")):
                 path = str(lib_root / out)
                 if os.path.isfile(path):

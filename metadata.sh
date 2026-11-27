@@ -2009,8 +2009,9 @@ read_photo_date() {
     # (The file date is useless there: any tool that edits the file moves it to today.)
     if [[ -z "$dt" && "${DATE_ARCHIVE_FOLDER_FOR_UNDATED:-1}" == "1" && -n "${DESKTOP_CAMERA_ROOT:-}" ]]; then
         local _arel="${file#"${DESKTOP_CAMERA_ROOT%/}"/}"
-        if [[ "$_arel" != "$file" && "$_arel" =~ ^([12][0-9]{3})/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/ ]]; then
-            dt="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"; _src="archive folder"
+        # CAMERA/YYYY/MM/DD/<name> or CAMERA/<model>/<EXT>/YYYY/MM/<name> (day 01: the folder is a month)
+        if [[ "$_arel" != "$file" && "$_arel" =~ ^([^/]+/[^/]+/)?([12][0-9]{3})/(0[1-9]|1[0-2])/((0[1-9]|[12][0-9]|3[01])/)?[^/]+$ ]]; then
+            dt="${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[5]:-01}"; _src="archive folder"
         fi
     fi
 

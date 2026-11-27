@@ -39,6 +39,14 @@ progress for every running worker (tagged with its category), and issues. Keys: 
   `BACKUPS/video-rotation-originals/`), drops the stale file-manager thumbnail and rebuilds the library copies.
   This is the one change the app makes to an archived file. `tools/apply_digikam_rotation.py` does the same
   from digiKam's database for files that carry no XMP tag.
+* **Folder layouts** (`[layout]` in `settings.toml`). Photo libraries: `library_photos = "day"`
+  (`PHOTOS/YYYY-MM-DD/`) or `"month"` (`PHOTOS/YYYY/MM/`), the same in both libraries. Camera archive:
+  `camera = "date"` (`CAMERA/YYYY/MM/DD/`) or `"model"` (`CAMERA/<model>/<RAW|JPEG|Videos>/YYYY/MM/`, model from the file,
+  else its maker, else `Unknown`; a different original of another day with the same name goes in as `<name>_N`).
+  An existing library / archive is switched once with `tools/migrate_library_layout.py --apply` and
+  `tools/migrate_camera_layout.py --apply`: files are renamed in place (no data copied, nothing rebuilt), the
+  sync state follows them, every move is logged. The run refuses to start while the folders and the setting
+  disagree.
 * **A library file only ever appears complete** (`[safety] atomic_publish`, default `true`). A finished
   output is copied under a hidden temporary name in its destination folder (`.partial-<pid>-<n>.tmp`), its size
   is compared, and it is renamed into place. A stop, a network drop or a full disk leaves no cut-off file
@@ -267,7 +275,8 @@ LIBRARY.DESKTOP/MUSIC/Pink Floyd/1973 - The Dark Side of the Moon/1.01 - track.f
 LIBRARY.PORTABLE/MUSIC/Pink Floyd/1973 - The Dark Side of the Moon/1.01 - track.m4a
 
 LIBRARY.DESKTOP/MOVIES/Blade Runner 2049 (2017)/Blade Runner 2049 (2017).mp4
-LIBRARY.PORTABLE/PHOTOS/2024/06/15/P1040321.jpg
+LIBRARY.PORTABLE/PHOTOS/2024/06/P1040321.jpg          ([layout] library_photos = "month")
+CAMERA/DMC-FZ1000/RAW/2024/06/P1040321.RW2             ([layout] camera = "model")
 ```
 
 ## Scripts
@@ -285,6 +294,17 @@ LIBRARY.PORTABLE/PHOTOS/2024/06/15/P1040321.jpg
 | `clean.sh` | RAW cleanup utility |
 
 ---
+
+## Release
+
+`make release MSG="feat: what changed"` commits every change on the laptop, rebases on and pushes
+to `master`. The push starts the GitHub Actions **Release** workflow (`.github/workflows/release.yml`):
+it runs `make test`, then commitizen reads the Conventional Commits since the last tag
+(`feat:` → minor, `fix:` → patch, `feat!:` → major), bumps the version in `.cz.toml` and
+`mediasync/__init__.py`, updates `CHANGELOG.md`, tags `v<version>` and pushes the bump commit back.
+`make dist dist-check` builds and smoke-tests `mymedia-sync-<version>.tar.gz` (+ `.sha256`), and a
+GitHub Release `v<version>` carries it. A `docs:`/`chore:` push only runs the tests.
+`MSG` defaults to `fix: release local changes`. Run `git pull` after a release to get the bump commit.
 
 ## License
 
