@@ -10,13 +10,15 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 # Same extension routing as orginize.sh.
-PHOTO_EXT = {"jpg", "jpeg", "png", "bmp", "webp", "heic", "heif", "avif", "orf", "rw2", "cr2",
-             "nef", "arw", "dng", "tiff", "tif", "psd"}
-VIDEO_EXT = {"mp4", "mov", "avi", "mkv", "mpeg", "avc", "m4v", "m2v", "wmv", "ts", "m2ts",
-             "mts", "flv", "webm", "ogv", "3gp", "3g2", "vob", "asf"}
+PHOTO_EXT = {"jpg", "jpeg", "jpe", "jfif", "png", "bmp", "webp", "heic", "heif", "avif", "tiff", "tif", "psd",
+             "orf", "rw2", "cr2", "cr3", "crw", "nef", "nrw", "arw", "dng", "raf", "pef", "ptx", "srw", "rwl", "3fr",
+             "mrw", "erf", "kdc", "dcr", "x3f", "iiq", "gpr", "fff"}
+VIDEO_EXT = {"mp4", "mov", "avi", "mkv", "mpeg", "mpg", "avc", "m4v", "m2v", "wmv", "ts", "m2ts", "m2t", "mts",
+             "mod", "tod", "dv", "mxf", "insv", "divx", "flv", "webm", "ogv", "3gp", "3g2", "vob", "asf"}
 AUDIO_EXT = {"m4a", "m4b", "flac", "mp3", "aac", "ogg", "opus", "wav", "aiff", "wv", "ape",
              "mka", "wma", "caf", "mp2"}
-RAW_EXT = {"orf", "rw2", "cr2", "nef", "arw", "dng"}
+RAW_EXT = {"orf", "rw2", "cr2", "cr3", "crw", "nef", "nrw", "arw", "dng", "raf", "pef", "ptx", "srw", "rwl", "3fr",
+           "mrw", "erf", "kdc", "dcr", "x3f", "iiq", "gpr", "fff"}
 NOISE_NAMES = {".ds_store", "thumbs.db", "desktop.ini", ".spotlight-v100", ".trashes",
                ".fseventsd", ".temporaryitems", ".localized"}
 
@@ -34,6 +36,12 @@ def classify(name: str) -> str | None:
     if e in AUDIO_EXT:
         return "audio"
     return None
+
+
+def is_camera_original(name: str) -> bool:
+    """Every file that comes off a camera card belongs in the CAMERA archive, whatever its format (RAW, video,
+    OM System ".ORI" frames, sidecars, ...).  Only the formats in PHOTO_EXT / VIDEO_EXT also get library copies."""
+    return not is_hidden(name)
 
 
 def is_hidden(name: str) -> bool:
@@ -217,7 +225,10 @@ def jpeg_check(path, size_hint: int | None = None) -> tuple[bool, str]:
             f.seek(max(0, size - 64))
             tail = f.read(64)
             if b"\xff\xd9" not in tail:
-                return False, "truncated (no end-of-image marker)"
+                # Some cameras (Olympus/OM System) pad the file with zero bytes after the end-of-image marker.
+                f.seek(max(0, size - (1 << 20)))
+                if not f.read().rstrip(b"\x00").endswith(b"\xff\xd9"):
+                    return False, "truncated (no end-of-image marker)"
             return True, f"{width}x{height}"
     except OSError as e:
         return False, f"unreadable: {e.strerror or e}"

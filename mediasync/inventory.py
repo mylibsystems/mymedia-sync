@@ -71,6 +71,10 @@ class Verifier:
         # Only passes are trusted: a saved failure may come from an older, wrong check and would otherwise be
         # replayed for as long as the file stays unchanged. Failures are cheap to re-test.
         if c and c[0] == size and c[1] == mtime_ns and c[2]:
+            # "source is damaged" is a verdict about another file that may have been wrong when it was made
+            # (a truncated output was accepted for good that way), so it is decided again against the source.
+            if str(c[3]).startswith("source is damaged"):
+                return None
             return c[2], c[3]
         return None
 

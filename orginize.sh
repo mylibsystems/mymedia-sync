@@ -144,7 +144,15 @@ unique_dest() {
     mkdir -p "$dir"
     local lock_dir="${dir}/.unique_dest.lock"
     # Spin-lock using mkdir (atomic on macOS/Linux)
-    while ! mkdir "$lock_dir" 2>/dev/null; do sleep 0.05; done
+    local _ud_waited=0 _ud_max=$(( ${UNIQUE_DEST_LOCK_TIMEOUT:-120} * 20 ))
+    while ! mkdir "$lock_dir" 2>/dev/null; do
+        sleep 0.05
+        _ud_waited=$(( _ud_waited + 1 ))
+        if (( _ud_max > 0 && _ud_waited >= _ud_max )); then
+            echo "[ERROR] Cannot reserve a file name in $dir: $lock_dir is held for ${UNIQUE_DEST_LOCK_TIMEOUT:-120}s (left by a stopped job, or the folder cannot be written). Nothing was changed." >&2
+            return 1
+        fi
+    done
     if [[ ! -e "$path" ]]; then
         result="$path"
     else
@@ -187,6 +195,15 @@ outputs_present() {
         [[ -f "$portable_out" && -s "$portable_out" ]] || return 1
     fi
     return 0
+}
+
+# remove_source_checked SRC DESKTOP_OUT PORTABLE_OUT — remove the source once every ENABLED tier's output
+# passes the full check.
+remove_source_checked() {
+    local -a _outs=()
+    [[ "${ENABLE_DESKTOP:-1}"  == "1" ]] && _outs+=("$2")
+    [[ "${ENABLE_PORTABLE:-1}" == "1" ]] && _outs+=("$3")
+    remove_source_if_enabled "$1" "" ${_outs[@]+"${_outs[@]}"}
 }
 
 # True (0) if an audio file already carries an embedded cover-art picture.
@@ -278,8 +295,26 @@ source_is_removable() {
     return 0
 }
 
+# same_media_length SRC OUT — false only when both are audio/video with a readable length and the lengths
+# differ by more than SOURCE_DELETE_DURATION_TOLERANCE seconds (then OUT was not made from SRC).
+same_media_length() {
+    local tol="${SOURCE_DELETE_DURATION_TOLERANCE:-2}" a b e
+    [[ "$tol" != "0" ]] || return 0
+    e="${2##*.}"; e="$(tr '[:upper:]' '[:lower:]' <<< "$e")"
+    case "$e" in flac|m4a|m4v|mp4|mov) ;; *) return 0 ;; esac
+    command -v ffprobe &>/dev/null || return 0
+    a="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$1" 2>/dev/null | head -1)" || return 0
+    b="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$2" 2>/dev/null | head -1)" || return 0
+    [[ "$a" =~ ^[0-9]+(\.[0-9]+)?$ && "$b" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 0
+    awk -v a="$a" -v b="$b" -v t="$tol" 'BEGIN { d = a - b; if (d < 0) d = -d; exit (d > t) ? 1 : 0 }'
+}
+
+# remove_source_if_enabled SRC [MODE] [OUTPUT...] — every OUTPUT given (the library copies made from SRC)
+# must pass media_file_complete, or the source stays.
 remove_source_if_enabled() {
     local src="$1" desktop_only="${2:-}"
+    local _rs_out
+    local -a _rs_outputs=("${@:3}")
     # Already moved into the camera library: nothing left in UNSORTED to remove,
     # and the library copy must never be deleted.
     [[ -n "$_ARCHIVED_PATH" && "$src" == "$_ARCHIVED_PATH" ]] && return 0
@@ -312,6 +347,17 @@ remove_source_if_enabled() {
         echo "[KEEP] Source kept (not safely inside UNSORTED): $src" >&2
         return 0
     fi
+    for _rs_out in ${_rs_outputs[@]+"${_rs_outputs[@]}"}; do
+        [[ -n "$_rs_out" ]] || continue
+        if ! media_file_complete "$_rs_out"; then
+            echo "[ERROR] Source kept: the library copy is missing, cut off or damaged (full check failed): $_rs_out" >&2
+            return 0
+        fi
+    done
+    if (( ${#_rs_outputs[@]} > 0 )) && [[ -n "${_rs_outputs[0]}" ]] && ! same_media_length "$src" "${_rs_outputs[0]}"; then
+        echo "[ERROR] Source kept: the library file with this name has a different length, so it is another recording: ${_rs_outputs[0]}" >&2
+        return 0
+    fi
     if rm -f "$src"; then
         echo "[MOVED] Source removed after import: $(basename "$src")" >&2
     else
@@ -326,7 +372,7 @@ remove_source_after_desktop() {
     local src="$1" desktop_out="$2"
     [[ -e "$src" ]] || return 0
     if [[ -f "$desktop_out" && -s "$desktop_out" ]] && media_file_valid "$desktop_out"; then
-        remove_source_if_enabled "$src" desktop
+        remove_source_if_enabled "$src" desktop "$desktop_out"
     else
         echo "[KEEP] Source kept (desktop output not verified): $(basename "$src")" >&2
     fi
@@ -462,7 +508,7 @@ orginizeByDate() {
     input_ext="$(tr '[:upper:]' '[:lower:]' <<< "$input_ext")"
     local is_video=0
     case "$input_ext" in
-        mp4|mov|avi|mkv|m4v|3gp|3g2|mts|m2ts|ts) is_video=1 ;;
+        mp4|mov|avi|mkv|m4v|3gp|3g2|mts|m2ts|ts|mpg|mod|tod|dv|mxf|m2t|insv|divx) is_video=1 ;;
     esac
 
     # Read capture date (tries DateTimeOriginal → QuickTime:CreateDate → FileModifyDate)
@@ -529,7 +575,7 @@ orginizeByDate() {
         camera_index_note "$file" "${desktop_rel_dir}/${filename}"
         # Move semantics: the original was just archived byte-identically above,
         # so the source is removed once that archived copy is verified.
-        remove_source_if_enabled "$src_orig"
+        remove_source_checked "$src_orig" "${desktop_dir}/${filename}" "${portable_dir}/${filename}"
         return 0
     fi
 
@@ -639,7 +685,7 @@ orginizeByDate() {
     fi
 
     camera_index_note "$file" "${desktop_rel_dir}/$(basename "$desktop_dest")"
-    remove_source_if_enabled "$src_orig"
+    remove_source_checked "$src_orig" "$desktop_dest" "$portable_dest"
     if (( is_video )); then
         echo "[DONE] Camera video organized: $(basename "$file") → $desktop_rel_dir" >&2
     else
@@ -818,7 +864,7 @@ orginizeByTags() {
                 ensure_audio_cover_embedded "$file" "$_p_desktop_dest" "$_p_portable_dest" \
                     "$(dirname "$_p_desktop_dest")" "$(dirname "$_p_portable_dest")"
                 echo "[SKIP] Already in library: ${_p_track_name}" >&2
-                remove_source_if_enabled "$file"
+                remove_source_checked "$file" "$_p_desktop_dest" "$_p_portable_dest"
                 return 0
             fi
         fi
@@ -996,7 +1042,7 @@ orginizeByTags() {
     if [[ "${SKIP_IF_EXISTS:-1}" == "1" ]] \
        && outputs_present "$desktop_dest" "$portable_dest"; then
         echo "[SKIP] Already in library: ${track_name}" >&2
-        remove_source_if_enabled "$file"
+        remove_source_checked "$file" "$desktop_dest" "$portable_dest"
         return 0
     fi
 
@@ -1065,7 +1111,7 @@ orginizeByTags() {
 
     verify_outputs "$desktop_dest" "$portable_dest" || return 1
 
-    remove_source_if_enabled "$file"
+    remove_source_checked "$file" "$desktop_dest" "$portable_dest"
     echo "[DONE] Audio organized: $(basename "$file") → ${album_folder}/${track_name}" >&2
 }
 
@@ -1330,7 +1376,7 @@ orginizeByVideoMeta() {
                 #     echo "[INFO] Removed stale portable: $(basename "$_stale_portable")" >&2
                 # fi
             fi
-            remove_source_if_enabled "$file"
+            remove_source_checked "$file" "$_check_desktop" "$_check_portable"
             return 0
         fi
         echo "[WARN] Corrupt file(s) in library, re-processing: $(basename "$_check_desktop")" >&2
@@ -1435,7 +1481,7 @@ orginizeByVideoMeta() {
     #     echo "[INFO] Removed stale portable: $(basename "$_stale_portable")" >&2
     # fi
 
-    remove_source_if_enabled "$file"
+    remove_source_checked "$file" "$desktop_dest" "$portable_dest"
     echo "[DONE] Video organized: $(basename "$file") → $(dirname "$desktop_rel")/${desktop_out}.m4v" >&2
 }
 
@@ -1474,7 +1520,7 @@ case "$EXT_LOWER" in
         assert_source_valid "$FILE_PATH" || exit 1
         orginizeByTags "$FILE_PATH"
         ;;
-    jpg|jpeg|png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|tiff|tif|psd)
+    jpg|jpeg|png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|cr3|crw|raf|pef|ptx|srw|rwl|3fr|mrw|nrw|erf|kdc|dcr|x3f|iiq|gpr|fff|tiff|tif|psd|jpe|jfif)
         # Images inside a MUSIC root are cover art — skip them (embedded by audio pipeline)
         if [[ "$MEDIA_ROOT" == *"MUSIC"* ]]; then
             echo "[INFO] Skipping cover art in music source: $FILE_PATH" >&2
@@ -1483,7 +1529,7 @@ case "$EXT_LOWER" in
         assert_source_valid "$FILE_PATH" || exit 1
         orginizeByDate "$FILE_PATH"
         ;;
-    mp4|mov|avi|mkv|mpeg|avc|m4v|m2v|wmv|ts|m2ts|mts|flv|webm|ogv|3gp|3g2|vob|asf)
+    mp4|mov|avi|mkv|mpeg|avc|m4v|m2v|wmv|ts|m2ts|mts|flv|webm|ogv|3gp|3g2|vob|asf|mpg|mod|tod|dv|mxf|m2t|insv|divx)
         assert_source_valid "$FILE_PATH" || exit 1
         # Files arriving via CAMERA_SOURCE land in a PHOTOS root — treat as camera footage
         # (date-based organizer, preserve GPS/EXIF, no TMDB lookup)

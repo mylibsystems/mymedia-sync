@@ -75,7 +75,8 @@ _http_should_retry() {
     local code="$1"
     # Retry on: network error (empty code), 429 (rate limit), 5xx (server error)
     # Do NOT retry on 4xx client errors (404, 401, 403, etc.) — they are permanent.
-    [[ -z "$code" || "$code" == "429" || "$code" =~ ^5 ]]
+    # curl prints 000 (not an empty string) when it got no HTTP answer at all: timeout, DNS, connection refused.
+    [[ -z "$code" || "$code" == "000" || "$code" == "429" || "$code" =~ ^5 ]]
 }
 
 http_get() {
@@ -1906,9 +1907,15 @@ embed_video_meta() {
         # -f mp4 forces the mp4 muxer; .m4v extension would pick 'ipod' which rejects HEVC
         ff+=(-movflags +faststart -f mp4 "$staged")
 
-        _ffmpeg "${ff[@]}"
+        local _evm_rc=0
+        _ffmpeg "${ff[@]}" || _evm_rc=$?
         [[ -n "$_poster_tmp" ]] && rm -f "$_poster_tmp"
-        commit_staged "$staged" "$file" replace
+        # The rewritten copy replaces a finished library file: only a complete one may do that.
+        if (( _evm_rc != 0 )) || ! media_file_complete "$staged"; then
+            echo "[WARN] Metadata rewrite failed (ffmpeg code ${_evm_rc}); the file is kept as it was: $(basename "$file")" >&2
+            return 0
+        fi
+        commit_staged "$staged" "$file" replace || true
         return 0
     fi
 
@@ -1953,9 +1960,24 @@ embed_video_meta() {
 #   4. macOS filesystem birth time (stat -f %SB) — reflects when file first appeared
 #      on this volume; a last resort, better than "unknown"
 # Outputs: DATE_YEAR, DATE_MONTH, DATE_DAY (or "unknown" + return 1 if all fail)
+# _date_from_name NAME — a date written in a file name (20161021_192143.jpg, IMG-20200101-WA0001.jpg,
+# 2019-05-04 10.11.12.mp4): year 1990-2099, a real month and day, not part of a longer number. Sets _DFN.
+_date_from_name() {
+    _DFN=""
+    if [[ "$1" =~ (^|[^0-9])(199[0-9]|20[0-9]{2})[._-]?(0[1-9]|1[0-2])[._-]?(0[1-9]|[12][0-9]|3[01])([^0-9]|$) ]]; then
+        _DFN="${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"
+        return 0
+    fi
+    return 1
+}
+
 read_photo_date() {
     local file="$1"
     local dt="" _src=""
+    # Apple videos: QuickTime:CreateDate is UTC (an evening clip lands on the next day); Keys:CreationDate is the
+    # local time with its zone, so it is asked for first (DATE_VIDEO_LOCAL_TIME=1).
+    local -a _local_tag=()
+    [[ "${DATE_VIDEO_LOCAL_TIME:-1}" == "1" ]] && _local_tag=(-Keys:CreationDate)
 
     # --- Pass 1: all embedded capture-date tags in one exiftool call ----------------
     # Tags listed in descending reliability order.  exiftool outputs values in the
@@ -1964,6 +1986,7 @@ read_photo_date() {
     _raw=$(exiftool -d "%Y:%m:%d" \
         -DateTimeOriginal \
         -EXIF:DateTimeDigitized \
+        ${_local_tag[@]+"${_local_tag[@]}"} \
         -QuickTime:CreateDate \
         -QuickTime:MediaCreateDate \
         -QuickTime:TrackCreateDate \
@@ -1981,6 +2004,21 @@ read_photo_date() {
             dt="$_d"; _src="embedded metadata"; break
         fi
     done <<< "$_raw"
+
+    # --- Pass 1b: no capture date, but the file already sits in the camera archive: its folder IS its date.
+    # (The file date is useless there: any tool that edits the file moves it to today.)
+    if [[ -z "$dt" && "${DATE_ARCHIVE_FOLDER_FOR_UNDATED:-1}" == "1" && -n "${DESKTOP_CAMERA_ROOT:-}" ]]; then
+        local _arel="${file#"${DESKTOP_CAMERA_ROOT%/}"/}"
+        if [[ "$_arel" != "$file" && "$_arel" =~ ^([12][0-9]{3})/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/ ]]; then
+            dt="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"; _src="archive folder"
+        fi
+    fi
+
+    # --- Pass 1c: a date in the file name is better than the file's own date (DATE_NAME_BEFORE_FILE_DATE=1)
+    if [[ -z "$dt" && "${DATE_NAME_BEFORE_FILE_DATE:-1}" == "1" ]] && _date_from_name "$(basename "$file")"; then
+        dt="$_DFN"; _src="file name"
+        echo "[INFO] Date from ${_src}: $(basename "$file") → $dt" >&2
+    fi
 
     # --- Pass 2: filesystem dates ---------------------------------------------------
     if [[ -z "$dt" ]]; then

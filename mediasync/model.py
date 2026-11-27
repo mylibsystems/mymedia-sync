@@ -22,6 +22,8 @@ PHASE_KEYS = [p[0] for p in PHASES]
 PRIOR_RATE_PER_HOUR = {"ingest": 600.0, "backup": 6000.0, "desktop": 400.0, "portable": 600.0, "finalize": 1e9}
 # Phases that count towards the overall "UNSORTED → desktop → portable" bar.
 WORK_PHASES = ("ingest", "backup", "desktop", "portable")
+# The kinds of files the app looks after (one per library folder); the camera archive feeds PHOTOS.
+CATEGORIES = ("MUSIC", "MOVIES", "TV", "PHOTOS")
 
 
 @dataclass
@@ -53,6 +55,19 @@ class Task:
             return 0.0
         return (self.finished or time.time()) - self.started
 
+    @property
+    def cat(self) -> str:
+        """Which library this file belongs to: MUSIC | MOVIES | TV | PHOTOS ("" when unknown)."""
+        lib = self.meta.get("lib")
+        if lib in CATEGORIES:
+            return lib
+        if self.meta.get("camera") or self.phase == "backup":
+            return "PHOTOS"
+        label = str(self.meta.get("label", "")).rsplit("/", 1)[-1].upper()
+        if label == "CAMERA":
+            return "PHOTOS"
+        return label if label in CATEGORIES else ("MOVIES" if label in ("DOWNLOADS", "VIDEO") else "")
+
 
 class PhaseState:
     def __init__(self, key: str, label: str, desc: str):
@@ -76,6 +91,17 @@ class PhaseState:
         if not self.started:
             return 0.0
         return (self.finished or time.time()) - self.started
+
+
+@dataclass
+class CatState:
+    """Files of one category (MUSIC, MOVIES, TV, PHOTOS): how many have a complete library copy."""
+    d_total: int = 0           # LIBRARY.DESKTOP copies expected
+    d_done: int = 0            # ... complete (already confirmed + built in this run)
+    d_failed: int = 0
+    p_total: int = 0           # LIBRARY.PORTABLE copies expected
+    p_done: int = 0
+    p_failed: int = 0
 
 
 class Status:
@@ -102,6 +128,25 @@ class Status:
         self.bytes_done = 0
         self.bytes_total = 0
         self.summary: list[str] = []
+        self.disks: list = []                  # (label, free bytes, total bytes, low) per watched disk
+        self.cats = {c: CatState() for c in CATEGORIES}
+
+    # ---- per-category progress -------------------------------------------
+    def cat_plan(self, cat: str, **counts: int) -> None:
+        """Add to a category's expected / already-complete counts (d_total, d_done, p_total, p_done)."""
+        with self.lock:
+            cs = self.cats.get(cat)
+            if cs is not None:
+                for k, v in counts.items():
+                    setattr(cs, k, getattr(cs, k) + v)
+
+    def cat_advance(self, cat: str, stage: str, *, done: int = 0, failed: int = 0) -> None:
+        """stage: "d" (desktop) | "p" (portable)."""
+        with self.lock:
+            cs = self.cats.get(cat)
+            if cs is not None:
+                setattr(cs, f"{stage}_done", getattr(cs, f"{stage}_done") + done)
+                setattr(cs, f"{stage}_failed", getattr(cs, f"{stage}_failed") + failed)
 
     # ---- phase control --------------------------------------------------
     def begin_phase(self, key: str, units: int, detail: str = "") -> None:
@@ -219,15 +264,30 @@ class Status:
                             self.rate(p.key), self.phase_eta(p.key), p.detail, p.active_seconds)
                            for p in self.phases.values()],
                 "active": [self._task_view(t) for t in sorted(self.active.values(), key=lambda t: t.started)],
-                "queue": [(t.name, t.phase, t.kind, t.size) for t in islice(self.queue, 3000)],
+                "queue": [(t.name, t.phase, t.kind, t.size, t.cat) for t in islice(self.queue, 3000)],
                 "queue_len": len(self.queue),
                 "overall": self.overall(),
                 "warnings": self.warnings, "errors": self.errors, "collisions": self.collisions,
-                "summary": list(self.summary),
+                "summary": list(self.summary), "disks": list(self.disks),
+                "categories": self._categories(),
             }
+
+    def _categories(self) -> list:
+        """(name, desktop done, desktop total, desktop failed, portable done, portable total, portable failed,
+        files being worked on now) for every category that has any files."""
+        busy: dict[str, int] = {}
+        for t in self.active.values():
+            busy[t.cat] = busy.get(t.cat, 0) + 1
+        out = []
+        for c in CATEGORIES:
+            cs = self.cats[c]
+            if cs.d_total or cs.p_total or busy.get(c):
+                out.append((c, min(cs.d_done, cs.d_total), cs.d_total, cs.d_failed,
+                            min(cs.p_done, cs.p_total), cs.p_total, cs.p_failed, busy.get(c, 0)))
+        return out
 
     @staticmethod
     def _task_view(t: Task) -> dict:
         return {"name": t.name, "phase": t.phase, "kind": t.kind, "step": t.step, "pct": t.pct,
                 "elapsed": t.elapsed, "speed": t.speed, "size": t.size, "bytes_done": t.bytes_done,
-                "attempts": t.attempts}
+                "attempts": t.attempts, "cat": t.cat}

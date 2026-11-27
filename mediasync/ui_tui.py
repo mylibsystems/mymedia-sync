@@ -17,10 +17,17 @@ import unicodedata
 
 from .fsutil import human_bytes, human_duration
 
-MIN_ROWS, MIN_COLS = 14, 60
+MIN_ROWS, MIN_COLS = 15, 60
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 PARTIAL = " ▏▎▍▌▋▊▉"
 KIND_TAG = {"photo": "PHO", "video": "VID", "audio": "AUD", "file": "FIL"}
+CAT_TAG = {"MUSIC": "MUSIC", "MOVIES": "MOVIE", "TV": "TV   ", "PHOTOS": "PHOTO"}
+CAT_TITLE = {"MUSIC": "MUSIC", "MOVIES": "MOVIES", "TV": "TV", "PHOTOS": "PHOTOS"}
+
+
+def tag_for(cat, kind):
+    """Five-cell label for the category of a file (falls back to its kind)."""
+    return CAT_TAG.get(cat) or f"{KIND_TAG.get(kind, 'FIL'):<5}"
 PHASE_ORDER = ["scan", "ingest", "backup", "desktop", "portable", "finalize"]
 PHASE_NO = {k: i for i, k in enumerate(PHASE_ORDER)}
 
@@ -120,7 +127,7 @@ def _section(title: str, right: str, cols: int) -> list[Span]:
 
 def allocate(rows: int, slots: int) -> dict[str, int]:
     """Row budget per section for this terminal height (always sums to `rows`)."""
-    spec = [("header", 1, 1), ("overall", 3, 3), ("phases", 3, 7), ("workers", 2, 1 + max(1, min(slots, 8))),
+    spec = [("header", 1, 1), ("overall", 3, 3), ("disks", 1, 1), ("categories", 0, 5), ("phases", 3, 7), ("workers", 2, 1 + max(1, min(slots, 8))),
             ("issues", 1, 3), ("queue", 2, None), ("footer", 1, 1)]
     h = {n: mn for n, mn, _ in spec}
     extra = rows - sum(h.values())
@@ -144,6 +151,8 @@ def compose(snap: dict, rows: int, cols: int, now: float, *, q_offset: int = 0, 
     out: list[list[Span]] = []
     out += _header(snap, cols, now, spin)
     out += _overall(snap, cols, now, mbps, ascii_only)
+    out += _disks(snap, cols)
+    out += _categories(snap, h["categories"], cols, ascii_only)
     out += _phases(snap, h["phases"], cols, spin, ascii_only)
     out += _workers(snap, h["workers"], cols, spin, ascii_only)
     out += _issues(snap, h["issues"], cols)
@@ -198,6 +207,76 @@ def _overall(snap, cols, now, mbps, ascii_only):
         bits.append("finished")
     r3 = _row((" " + "  ·  ".join(bits), "dim"), cols=cols)
     return [r1, r2, r3]
+
+
+def _disks(snap, cols):
+    """One row: free / total space of every disk the run writes to (red when below the minimum)."""
+    disks = snap.get("disks") or []
+    if not disks:
+        return [_row((" DISK  checking free space…", "dim"), cols=cols)]
+    parts = [(" DISK ", "hdr")]
+    for label, free, total, low in disks:
+        pct = 100.0 * free / total if total else 0.0
+        parts.append((f"  {label}: {human_bytes(free)} free of {human_bytes(total)} ({pct:.0f}%)", "err" if low else "plain"))
+    return [_row(*parts, cols=cols)]
+
+
+def _pct(done, total):
+    return 100 if not total else min(100, int(100.0 * done / total))
+
+
+def _categories(snap, h, cols, ascii_only):
+    """Progress per kind of file: how many MUSIC / MOVIES / TV / PHOTOS files have a complete copy in
+    LIBRARY.DESKTOP and in LIBRARY.PORTABLE (confirmed earlier + finished in this run)."""
+    if h <= 0:
+        return []
+    cats = snap.get("categories") or []
+    if h == 1:
+        bits = [f"{CAT_TITLE[c[0]]} {_pct(c[1], c[2])}%/{_pct(c[4], c[5])}%" for c in cats]
+        text = " CATEGORIES (desktop/portable)  " + "   ".join(bits) if bits else " CATEGORIES  counting files…"
+        return [_row((fit(text, cols, pad=False), "hdr"), cols=cols)]
+    right = "LIBRARY.DESKTOP  ·  LIBRARY.PORTABLE"
+    rows = [_section("CATEGORIES", right, cols)]
+    if not cats:
+        rows.append(_row(("   counting files…", "dim"), cols=cols))
+    order = list(range(len(cats)))
+    if h - 1 < len(cats):          # not enough rows for all: the ones being worked on, then unfinished ones, first
+        order.sort(key=lambda i: (cats[i][7] == 0, cats[i][1] >= cats[i][2] and cats[i][4] >= cats[i][5], i))
+    cnt_w = max([len(thousands(c[2])) for c in cats] + [len(thousands(c[5])) for c in cats] + [1]) * 2 + 1
+    for i in order[:h - 1]:
+        name, dd, dt, df, pd, pt, pf, busy = cats[i]
+        busy_mark = f"▶ {busy} now" if busy else ""
+        lead = f" {CAT_TITLE[name]:<7}"
+        full = (cols >= 110)
+        mid = (cols >= 78)
+
+        def block(label, done, total, failed, bw):
+            pct = _pct(done, total)
+            style = "ok" if total and done >= total and not failed else "accent"
+            parts = [(f"{label} " if label else "", "dim")]
+            if bw:
+                parts.append((bar(done / total if total else 1.0, bw, ascii_only), "bar"))
+                parts.append((" ", "plain"))
+            parts.append((f"{thousands(done)}/{thousands(total)}".rjust(cnt_w), "bold"))
+            parts.append((f" {pct:3d}%", style))
+            if failed:
+                parts.append((f" ✖{failed}", "err"))
+            return parts
+
+        if full:
+            bw = max(6, min(20, (cols - len(lead) - 2 * (cnt_w + 14) - 14) // 2))
+            spans = [(lead, "accent" if busy else "bold")] + block("desktop ", dd, dt, df, bw) + [("  ", "plain")] \
+                + block("portable ", pd, pt, pf, bw) + [("  " + busy_mark, "accent")]
+        elif mid:
+            spans = [(lead, "accent" if busy else "bold")] + block("desktop", dd, dt, df, 0) + [("  ", "plain")] \
+                + block("portable", pd, pt, pf, 0) + [(" " + busy_mark, "accent")]
+        else:
+            spans = [(lead, "accent" if busy else "bold")] + block("D", dd, dt, df, 0) + [(" ", "plain")] \
+                + block("P", pd, pt, pf, 0) + [(" " + busy_mark, "accent")]
+        rows.append(_row(*spans, cols=cols))
+    while len(rows) < h:
+        rows.append(_row(cols=cols))
+    return rows
 
 
 def _current_rate(snap):
@@ -287,14 +366,14 @@ def _workers(snap, h, cols, spin, ascii_only):
 
 
 def _worker_row(t, cols, spin, ascii_only, more):
-    tag = KIND_TAG.get(t["kind"], "FIL")
+    tag = tag_for(t.get("cat"), t["kind"])
     step = fit(t["step"] or t["phase"], 17)
     el = human_duration(t["elapsed"])
     pct = t["pct"]
     wide = cols >= 100
     barw = 14 if cols >= 80 else 0
     right_w = (barw + 1 if barw else 0) + 5 + 7 + (8 if wide else 0)
-    name_w = max(8, cols - 3 - 4 - 18 - right_w - 2)
+    name_w = max(8, cols - 3 - 7 - 18 - right_w - 2)
     name = fit(t["name"], name_w)
     parts = [(" ", "plain"), (SPINNER[(spin + len(t["name"])) % len(SPINNER)], "accent"), (f" {tag} ", "dim"),
              (name, "bold"), (" ", "plain"), (step, "plain")]
@@ -356,9 +435,9 @@ def _queue(snap, h, cols, offset):
         if idx >= len(q):
             rows.append(_row(cols=cols))
             continue
-        name, phase, kind, size = q[idx]
+        name, phase, kind, size, cat = q[idx]
         sz = human_bytes(size) if size else ""
-        left = f" {idx + 1:>6}  {phase:<8} {KIND_TAG.get(kind, 'FIL')}  "
+        left = f" {idx + 1:>6}  {phase:<8} {tag_for(cat, kind)}  "
         name_w = max(8, cols - width(left) - 11)
         rows.append(_row((left, "dim"), (fit(name, name_w), "plain"), (f"{sz:>10}", "dim"), cols=cols))
     return rows

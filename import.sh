@@ -99,8 +99,8 @@ if [[ "${CAMERA_PHASE:-}" == "build" ]]; then
     _all=$(wc -l < "$_bw/arch" | tr -d ' ')
     # archive path YYYY/MM/DD/name.ext -> "expected output key<TAB>archive path"
     awk -F/ -v OFS='\t' '
-        BEGIN { media="jpg jpeg png bmp webp heic heif avif orf rw2 cr2 nef arw dng tiff tif psd mp4 mov avi mkv m4v 3gp 3g2 mts m2ts ts"
-                vid="mp4 mov avi mkv m4v 3gp 3g2 mts m2ts ts"
+        BEGIN { media="jpg jpeg jpe jfif png bmp webp heic heif avif orf rw2 cr2 cr3 crw nef nrw arw dng raf pef ptx srw rwl 3fr mrw erf kdc dcr x3f iiq gpr fff tiff tif psd mp4 mov avi mkv m4v 3gp 3g2 mts m2ts ts mpg mod tod dv mxf m2t insv divx"
+                vid="mp4 mov avi mkv m4v 3gp 3g2 mts m2ts ts mpg mod tod dv mxf m2t insv divx"
                 nm=split(media, ma, " "); for (i=1;i<=nm;i++) M[ma[i]]=1
                 nv=split(vid, va, " ");   for (i=1;i<=nv;i++) V[va[i]]=1 }
         NF==4 && $1 ~ /^[0-9][0-9][0-9][0-9]$/ && $2 ~ /^[0-9][0-9]$/ && $3 ~ /^[0-9][0-9]$/ {

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS ingested(rel TEXT PRIMARY KEY, size INTEGER, mtime_ns
                                     sha256 TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS history(ts REAL, phase TEXT, units INTEGER, seconds REAL);
 CREATE TABLE IF NOT EXISTS built(arch_rel TEXT PRIMARY KEY, out_rel TEXT);
+CREATE TABLE IF NOT EXISTS rotation(path TEXT PRIMARY KEY, size INTEGER, mtime_ns INTEGER);
 CREATE TABLE IF NOT EXISTS durations(path TEXT PRIMARY KEY, size INTEGER, mtime_ns INTEGER, dur REAL);
 """
 
@@ -82,6 +83,13 @@ class State:
 
     def set_durations(self, rows) -> None:
         self._many("INSERT OR REPLACE INTO durations VALUES(?,?,?,?)", rows)
+
+    # ---- videos already checked for a digiKam rotation ---------------------
+    def load_rotation(self) -> dict:
+        return {p: (s, m) for p, s, m in self._all("SELECT path,size,mtime_ns FROM rotation")}
+
+    def set_rotation(self, rows) -> None:
+        self._many("INSERT OR REPLACE INTO rotation VALUES(?,?,?)", rows)
 
     # ---- ingest ledger --------------------------------------------------
     def load_ingested(self) -> dict:

@@ -10,7 +10,8 @@ from .model import Task
 
 
 class TaskRunner:
-    def __init__(self, status, stop: threading.Event, *, workers: int, video_workers: int = 1):
+    def __init__(self, status, stop: threading.Event, *, workers: int, video_workers: int = 1, log=None):
+        self.log = log
         self.status = status
         self.stop = stop
         self.workers = max(1, workers)
@@ -50,12 +51,10 @@ class TaskRunner:
             with lock:
                 if st.stop_requested or self.stop.is_set():
                     return None, False
-                scanned = 0
                 for i, t in enumerate(queue):
+                    # Every waiting video is passed over, however many: the other workers must reach the
+                    # photos / audio queued behind them (a cap here left them idle behind 400+ videos).
                     if t.kind == "video" and video_running[0] >= self.video_workers:
-                        scanned += 1
-                        if scanned > 400:
-                            break
                         continue
                     del queue[i]
                     if t.kind == "video":
@@ -84,6 +83,8 @@ class TaskRunner:
                 except Exception as e:           # a bug must never take the whole run down
                     t.note = f"internal error: {e}"
                     ok = False
+                    if self.log is not None:
+                        self.log.error(t.phase, f"internal error: {type(e).__name__}: {e}", t.src)
                 finally:
                     with lock:
                         t.finished = time.time()

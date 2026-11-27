@@ -181,7 +181,7 @@ class NativeTests(unittest.TestCase):
         self.assertTrue(os.path.exists(self.s.camera / "2026/10/20/IMG_1.jpg"))
         self.assertFalse(os.path.exists(src))
 
-    def test_backup_collision_never_overwrites_and_logs_checksums(self):
+    def test_backup_collision_never_renames_and_leaves_the_original_in_the_inbox(self):
         first = self._photo(str(self.s.unsorted / "CAMERA/100/IMG_1.jpg"), "2026:10:20 10:00:00", "red")
         t1 = Task(1, "backup", "file", "IMG_1.jpg", first, os.path.getsize(first))
         self.assertTrue(native.backup_task(self.ctx, t1))
@@ -190,9 +190,68 @@ class NativeTests(unittest.TestCase):
         t2 = Task(2, "backup", "file", "IMG_1.jpg", second, os.path.getsize(second))
         self.assertTrue(native.backup_task(self.ctx, t2))
         self.assertEqual((self.s.camera / "2026/10/20/IMG_1.jpg").read_bytes(), original)
-        self.assertTrue(os.path.exists(self.s.camera / "2026/10/20/IMG_1_1.jpg"))
+        self.assertEqual([p.name for p in (self.s.camera / "2026/10/20").iterdir()], ["IMG_1.jpg"])
+        self.assertTrue(os.path.exists(second))                  # untouched, same name, still in the inbox
         self.assertEqual(self.ctx.log.collisions, 1)
         self.assertIn("new_sha256", open(self.s.logs / "collisions.csv").read())
+
+    def test_backup_bad_originals_are_never_archived_and_stay_in_the_inbox(self):
+        good = self._photo(str(self.s.unsorted / "CAMERA/100/IMG_1.jpg"), "2026:10:20 10:00:00")
+        self.assertTrue(native.backup_task(self.ctx, Task(1, "backup", "file", "IMG_1.jpg", good, os.path.getsize(good))))
+        empty = w(self.s.unsorted / "CAMERA/200/IMG_1.jpg", b"")
+        broken = w(self.s.unsorted / "CAMERA/200/IMG_2.jpg", b"not a picture" * 50)
+        for n, p in enumerate((empty, broken), 2):
+            self.assertTrue(native.backup_task(self.ctx, Task(n, "backup", "file", os.path.basename(p), p, os.path.getsize(p))))
+            self.assertTrue(os.path.exists(p))
+        self.assertEqual([p.name for p in (self.s.camera / "2026/10/20").iterdir()], ["IMG_1.jpg"])
+        rows = open(self.s.logs / "bad-originals-left-in-inbox.csv").read().splitlines()
+        self.assertEqual(len(rows), 3)                           # header + the two bad files
+        native.backup_task(self.ctx, Task(9, "backup", "file", "IMG_1.jpg", empty, 0))
+        self.assertEqual(len(open(self.s.logs / "bad-originals-left-in-inbox.csv").read().splitlines()), 3)
+
+    def test_backup_accepts_a_jpeg_with_extra_data_after_the_end_marker(self):
+        src = self._photo(str(self.s.unsorted / "CAMERA/100/OLY_1.jpg"), "2026:10:20 10:00:00")
+        with open(src, "ab") as f:
+            f.write(b"OLYMPUS-TRAILER" * 500 + b"\x00" * 4000)      # camera-specific data appended after the image
+        t = Task(1, "backup", "file", "OLY_1.jpg", src, os.path.getsize(src))
+        self.assertTrue(native.backup_task(self.ctx, t))
+        self.assertTrue(os.path.exists(self.s.camera / "2026/10/20/OLY_1.jpg"))
+        self.assertFalse(os.path.exists(src))
+
+    def test_backup_still_refuses_a_cut_off_jpeg(self):
+        src = self._photo(str(self.s.unsorted / "CAMERA/100/CUT_1.jpg"), "2026:10:20 10:00:00")
+        data = open(src, "rb").read()
+        with open(src, "wb") as f:
+            f.write(data[:len(data) // 2])
+        self.assertTrue(native.backup_task(self.ctx, Task(1, "backup", "file", "CUT_1.jpg", src, os.path.getsize(src))))
+        self.assertTrue(os.path.exists(src))
+        self.assertFalse((self.s.camera / "2026/10/20/CUT_1.jpg").exists())
+
+    def test_ori_raw_frames_are_archived_but_never_planned_for_the_library(self):
+        from mediasync import fsutil
+        self.assertTrue(fsutil.is_camera_original("_A240411.ORI"))
+        self.assertIsNone(fsutil.classify("_A240411.ORI"))               # so no desktop/portable output is planned
+        src = self._photo(str(self.s.unsorted / "CAMERA/100/_A240411.jpg"), "2026:10:20 10:00:00")
+        ori = str(self.s.unsorted / "CAMERA/100/_A240411.ORI")
+        os.rename(src, ori)
+        class Inv:
+            unsorted = {"CAMERA": [("100/_A240411.ORI", os.path.getsize(ori), 0)]}
+        tasks = native.plan_backup(self.ctx, Inv)
+        self.assertEqual([t.name for t in tasks], ["_A240411.ORI"])
+        self.assertTrue(native.backup_task(self.ctx, tasks[0]))
+        self.assertTrue(os.path.exists(self.s.camera / "2026/10/20/_A240411.ORI"))
+        self.assertFalse(os.path.exists(ori))
+
+    def test_every_camera_format_is_archived_and_known_media_gets_library_copies(self):
+        from mediasync import fsutil
+        for name in ("a.CR3", "a.RAF", "a.PEF", "a.SRW", "a.3FR", "a.X3F", "a.JPE"):
+            self.assertEqual(fsutil.classify(name), "photo", name)
+        for name in ("a.MPG", "a.MOD", "a.MXF", "a.INSV", "a.DV"):
+            self.assertEqual(fsutil.classify(name), "video", name)
+        for name in ("a.ORI", "a.THM", "a.LRV", "a.xmp", "a.unknownfmt"):
+            self.assertTrue(fsutil.is_camera_original(name), name)         # archived whatever they are
+        for name in (".DS_Store", "Thumbs.db", "._a.jpg"):
+            self.assertFalse(fsutil.is_camera_original(name), name)         # OS noise is never archived
 
     def test_backup_identical_copy_is_not_duplicated(self):
         a = self._photo(str(self.s.unsorted / "CAMERA/100/IMG_1.jpg"), "2026:10:20 10:00:00")

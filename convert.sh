@@ -79,7 +79,7 @@ media_file_valid() {
             ffprobe -v error -show_entries format=duration \
                 -of default=noprint_wrappers=1 "$f" &>/dev/null
             ;;
-        jpg|jpeg|png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|tiff|tif|psd)
+        jpg|jpeg|png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|cr3|crw|raf|pef|ptx|srw|rwl|3fr|mrw|nrw|erf|kdc|dcr|x3f|iiq|gpr|fff|tiff|tif|psd|jpe|jfif)
             # exiftool reads dimensions for RAW/HEIC/etc. that ImageMagick cannot
             # decode, so it is the primary "not truncated" check; fall back to
             # ImageMagick identify only when exiftool yields nothing.
@@ -96,6 +96,96 @@ media_file_valid() {
             ;;
         *) return 0 ;;
     esac
+}
+
+# ffmpeg lines that mention an error but are timestamp chatter, not damage (same list as mediasync/probe.py).
+_FF_BENIGN='non monotonically increasing dts|Application provided invalid|Queue input is backward in time|Non-monotonous DTS|timestamps are unset'
+
+# _ffmpeg_reads_clean FILE ARGS... — ffmpeg reads the whole file with ARGS, exits 0 and reports no real error.
+_ffmpeg_reads_clean() {
+    local f="$1"; shift
+    local out rc=0
+    out="$("${FFMPEG_BIN:-ffmpeg}" -hide_banner -nostdin -v error -i "$f" "$@" -f null - 2>&1)" || rc=$?
+    (( rc == 0 )) || return 1
+    [[ -z "$(grep -vE "$_FF_BENIGN" <<< "$out" | grep -E 'rror|nvalid|partial file|truncat' || true)" ]]
+}
+
+# Return 0 only when a library file is complete from the first byte to the last (SOURCE_DELETE_CHECK=full):
+# the gate for deleting its source. media_file_valid reads the header only, and a file cut off in the middle
+# still reports its full duration / dimensions there. Results are remembered per path+size+mtime for this job.
+declare -A _COMPLETE_SEEN=()
+media_file_complete() {
+    local f="$1"
+    media_file_valid "$f" || return 1
+    [[ "${SOURCE_DELETE_CHECK:-full}" == "full" ]] || return 0
+    local key e rc=0
+    key="${f}|$(stat -c '%s|%Y' "$f" 2>/dev/null || stat -f '%z|%m' "$f" 2>/dev/null)"
+    [[ "${_COMPLETE_SEEN[$key]:-}" == "ok" ]] && return 0
+    e="${f##*.}"; e="$(tr '[:upper:]' '[:lower:]' <<< "$e")"
+    case "$e" in
+        flac)
+            if command -v flac &>/dev/null && flac -t -s "$f" &>/dev/null; then
+                rc=0
+            else    # junk bytes around a complete stream fail `flac -t`; a clean full decode still proves the audio
+                _ffmpeg_reads_clean "$f" -map 0:a:0 || rc=1
+            fi ;;
+        m4a|m4b|aac|ogg|opus|wav|mka|wma|wv|ape|mp3|mp2|aiff|caf)
+            _ffmpeg_reads_clean "$f" -map 0:a:0 || rc=1 ;;
+        m4v|mp4|mov|avi|mkv|webm|ogv|ts|m2ts|mts|3gp|3g2|vob|asf)
+            _ffmpeg_reads_clean "$f" -map "0:v:0?" -map "0:a?" -c copy || rc=1 ;;
+        jpg|jpeg|jpe|jfif|png)
+            if command -v magick &>/dev/null; then
+                local _mc_err
+                _mc_err="$(magick "$f" -resize 1x1 null: 2>&1)" || rc=1
+                grep -qiE 'premature|corrupt|truncat' <<< "$_mc_err" && rc=1
+            fi ;;
+    esac
+    (( rc == 0 )) || return 1
+    _COMPLETE_SEEN[$key]="ok"
+    return 0
+}
+
+_file_size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1" 2>/dev/null || echo -1; }
+_same_fs()   {
+    local a b
+    a="$(stat -c %d "$1" 2>/dev/null || stat -f %d "$1" 2>/dev/null)" || return 1
+    b="$(stat -c %d "$2" 2>/dev/null || stat -f %d "$2" 2>/dev/null)" || return 1
+    [[ -n "$a" && "$a" == "$b" ]]
+}
+
+# publish_file SRC DEST [move|copy] — put SRC's bytes at DEST so that DEST only ever appears complete
+# (ATOMIC_PUBLISH=1): copy to a hidden temp name in DEST's folder, compare the size, rename into place.
+# "move" removes SRC afterwards (a same-filesystem move is a plain rename). On any failure DEST is left as
+# it was, the temp file is removed and 1 is returned.
+_PUBLISH_TMP=""
+_PUBLISH_SEQ=0
+publish_file() {
+    local src="$1" dest="$2" mode="${3:-copy}"
+    if [[ "${ATOMIC_PUBLISH:-1}" != "1" ]]; then
+        if [[ "$mode" == "move" ]]; then
+            rm -f "$dest"
+            mv "$src" "$dest" 2>/dev/null || { cp "$src" "$dest" && rm -f "$src"; }
+        else
+            cp "$src" "$dest"
+        fi
+        return $?
+    fi
+    if [[ "$mode" == "move" ]] && _same_fs "$src" "$(dirname "$dest")"; then
+        mv -f "$src" "$dest" 2>/dev/null
+        return $?
+    fi
+    _PUBLISH_SEQ=$(( _PUBLISH_SEQ + 1 ))
+    _PUBLISH_TMP="$(dirname "$dest")/.partial-$$-${_PUBLISH_SEQ}.tmp"
+    if cp "$src" "$_PUBLISH_TMP" 2>/dev/null \
+       && [[ "$(_file_size "$_PUBLISH_TMP")" == "$(_file_size "$src")" ]] \
+       && mv -f "$_PUBLISH_TMP" "$dest" 2>/dev/null; then
+        _PUBLISH_TMP=""
+        [[ "$mode" == "move" ]] && rm -f "$src"
+        return 0
+    fi
+    rm -f "$_PUBLISH_TMP" 2>/dev/null || true
+    _PUBLISH_TMP=""
+    return 1
 }
 
 # Validate a SOURCE file before conversion. Broken → LOUD console report + a
@@ -127,6 +217,21 @@ validate_output_or_remove() {
     return 0
 }
 
+# _append_playable_audio_map ARRAY INPUT — append "-map 0:N" for every audio stream ffmpeg can handle. Streams with
+# no decoder/muxer support (e.g. Apple spatial 'apac' audio on iPhone .mov files) are left out; "-map 0:a?" only
+# when the file cannot be probed.
+_append_playable_audio_map() {
+    local -n _pam_arr="$1"
+    local _pam_in="$2" _pam_idx _pam_codec _pam_seen=0
+    while IFS=',' read -r _pam_idx _pam_codec _; do
+        [[ -z "${_pam_idx// /}" ]] && continue
+        _pam_seen=1
+        [[ "$_pam_codec" == "unknown" ]] && continue
+        _pam_arr+=("-map" "0:${_pam_idx}")
+    done < <(ffprobe -v error -select_streams a -show_entries stream=index,codec_name -of csv=p=0 "$_pam_in" 2>/dev/null)
+    (( _pam_seen )) || _pam_arr+=("-map" "0:a?")
+}
+
 # Probe audio streams and return global stream indices sorted by language priority:
 #   English first, Ukrainian second, all others in original order.
 # Echoes space-separated indices; returns 1 if ffprobe is unavailable or no audio found.
@@ -138,12 +243,14 @@ _audio_stream_order() {
     fi
     local probe
     probe=$(ffprobe -v error -select_streams a \
-        -show_entries stream=index:stream_tags=language \
+        -show_entries stream=index,codec_name:stream_tags=language \
         -of csv=p=0 "$input" 2>/dev/null) || probe=""
 
     local -a eng=() ukr=() rus=() other=()
-    while IFS=',' read -r idx lang; do
+    while IFS=',' read -r idx codec lang; do
         [[ -z "${idx// /}" ]] && continue
+        # a stream ffmpeg has no decoder/muxer for (e.g. Apple spatial 'apac' audio) cannot be mapped
+        [[ "$codec" == "unknown" ]] && continue
         local lang_lower
         lang_lower="$(tr '[:upper:]' '[:lower:]' <<< "$lang")"
         lang_lower="$(_normalize_lang "$lang_lower")"
@@ -323,6 +430,7 @@ staging_path() {
 # Installed as an EXIT trap by orginize.sh / portablize.sh, so a failed
 # conversion or a stopped sync never leaves .media-sync-staging-* behind.
 cleanup_staging_dirs() {
+    [[ -n "${_PUBLISH_TMP:-}" ]] && rm -f -- "$_PUBLISH_TMP" 2>/dev/null   # an unfinished publish_file copy
     local reg="${TMPDIR:-/tmp}/.media-sync-staging-reg-$$" d
     if [[ -f "$reg" ]]; then
         while IFS= read -r d; do
@@ -384,10 +492,9 @@ commit_staged() {
         rmdir "$(dirname "$staged")" 2>/dev/null || true
         return 1
     fi
-    rm -f "$dest"
-    # Suppress "set owner/group: Operation not permitted" — harmless on ExFAT/NTFS
-    # where POSIX ownership is unsupported. The file is moved correctly regardless.
-    if mv "$staged" "$dest" 2>/dev/null || { cp "$staged" "$dest" && rm -f "$staged"; }; then
+    # publish_file: the destination is replaced by one rename of a complete copy (never a half-written file
+    # under the final name); "set owner/group: Operation not permitted" on ExFAT/NTFS is harmless and hidden.
+    if publish_file "$staged" "$dest" move; then
         echo "[OK] Written: $dest" >&2
         # Remove the now-empty staging dir (harmless if it is not one / not empty)
         rmdir "$(dirname "$staged")" 2>/dev/null || true
@@ -416,7 +523,10 @@ convertToFlac() {
     # No re-encode if source is already FLAC
     if [[ "$input_ext" == "flac" ]]; then
         mkdir -p "$(dirname "$dest")"
-        cp -n "$input" "$dest"
+        if ! publish_file "$input" "$dest" copy; then
+            echo "[ERROR] Failed to write (disk full?): $dest" >&2
+            return 1
+        fi
         echo "[OK] Copied FLAC: $dest" >&2
         return 0
     fi
@@ -453,7 +563,10 @@ convertToAac() {
         if [[ "$src_codec" == *"aac"* || "$src_codec" == *"AAC"* ]] && \
            [[ "$src_bitrate" -ge "$target_kbps" ]]; then
             mkdir -p "$(dirname "$dest")"
-            cp -n "$input" "$dest"
+            if ! publish_file "$input" "$dest" copy; then
+                echo "[ERROR] Failed to write (disk full?): $dest" >&2
+                return 1
+            fi
             echo "[OK] Copied AAC: $dest" >&2
             return 0
         fi
@@ -506,15 +619,16 @@ convertToDesktopMp4() {
             # Probe all audio streams: global index + channel count + language tag
             local _audio_probe
             _audio_probe=$(ffprobe -v error -select_streams a \
-                -show_entries stream=index,channels:stream_tags=language \
+                -show_entries stream=index,codec_name,channels:stream_tags=language \
                 -of csv=p=0 "$input" 2>/dev/null) || _audio_probe=""
 
             # Sort streams: English first, Ukrainian second, rest in original order
             local -a _eng_idx=() _ukr_idx=() _rus_idx=() _other_idx=()
             local -a _eng_lang=() _ukr_lang=() _rus_lang=() _other_lang=()
             local -a _eng_ch=() _ukr_ch=() _rus_ch=() _other_ch=()
-            while IFS=',' read -r _sidx _sch _slang; do
+            while IFS=',' read -r _sidx _scodec _sch _slang; do
                 [[ -z "${_sidx// /}" ]] && continue
+                [[ "$_scodec" == "unknown" ]] && continue     # no decoder/muxer (e.g. Apple 'apac' audio)
                 local _ll
                 _ll="$(tr '[:upper:]' '[:lower:]' <<< "${_slang:-}")"
                 _ll="$(_normalize_lang "$_ll")"
@@ -568,13 +682,13 @@ convertToDesktopMp4() {
                 done
                 debug_log "Desktop passthrough audio order: ${_sorted_idx[*]} langs: ${_sorted_lang[*]}"
             else
-                map_args+=("-map" "0:a?")
+                _append_playable_audio_map map_args "$input"
             fi
 
             # Check if ALL audio tracks are already AAC (safe to copy without re-encode)
             local _all_aac=1 _acodec
             while IFS= read -r _acodec; do
-                [[ -z "$_acodec" ]] && continue
+                [[ -z "$_acodec" || "$_acodec" == "unknown" ]] && continue
                 if [[ "$_acodec" != "aac" && "$_acodec" != "mp4a" ]]; then
                     _all_aac=0; break
                 fi
@@ -618,7 +732,7 @@ convertToDesktopMp4() {
                     -ar "${DESKTOP_VIDEO_AUDIO_RATE}" \
                     -movflags +faststart -f mp4 "$staged" || return 1
             fi
-            commit_staged "$staged" "$dest"
+            commit_staged "$staged" "$dest" || return 1
             echo "[OK] Remuxed desktop (no re-encode): $dest" >&2
             return 0
         fi
@@ -638,7 +752,7 @@ convertToDesktopMp4() {
         done
         debug_log "Desktop audio stream order (global indices): ${_streams[*]}"
     else
-        map_args+=("-map" "0:a?")
+        _append_playable_audio_map map_args "$input"
     fi
 
     local -a _trim=()
@@ -682,14 +796,15 @@ convertToPortableMp4() {
     if command -v ffprobe &>/dev/null; then
         local _p_probe
         _p_probe=$(ffprobe -v error -select_streams a \
-            -show_entries stream=index:stream_tags=language \
+            -show_entries stream=index,codec_name:stream_tags=language \
             -of csv=p=0 "$input" 2>/dev/null) || _p_probe=""
 
         local -a _p_eng_idx=() _p_ukr_idx=() _p_rus_idx=() _p_other_idx=()
         local -a _p_eng_lang=() _p_ukr_lang=() _p_rus_lang=() _p_other_lang=()
-        local _p_sidx _p_slang _p_ll
-        while IFS=',' read -r _p_sidx _p_slang; do
+        local _p_sidx _p_scodec _p_slang _p_ll
+        while IFS=',' read -r _p_sidx _p_scodec _p_slang; do
             [[ -z "${_p_sidx// /}" ]] && continue
+            [[ "$_p_scodec" == "unknown" ]] && continue     # no decoder/muxer (e.g. Apple 'apac' audio)
             _p_ll="$(tr '[:upper:]' '[:lower:]' <<< "${_p_slang:-}")"
             _p_ll="$(_normalize_lang "$_p_ll")"
             _is_lang_allowed "$_p_ll" "${PORTABLE_VIDEO_AUDIO_LANGS:-}" || continue
@@ -729,15 +844,15 @@ convertToPortableMp4() {
             done
             debug_log "Portable audio streams: ${_p_sorted_idx[*]} langs: ${_p_sorted_lang[*]}"
         else
-            if awk -F, 'tolower($2)!="" && tolower($2)!="und" {f=1} END{exit !f}' <<< "$_p_probe"; then
+            if awk -F, 'tolower($3)!="" && tolower($3)!="und" {f=1} END{exit !f}' <<< "$_p_probe"; then
                 echo "[WARN] No audio track matched PORTABLE_VIDEO_AUDIO_LANGS=\"${PORTABLE_VIDEO_AUDIO_LANGS}\"; falling back to first audio track." >&2
             else
                 debug_log "Audio tracks carry no language tag; using the first audio track"
             fi
-            audio_map+=("-map" "0:a:0")
+            audio_map+=("-map" "0:a:0?")
         fi
     else
-        audio_map+=("-map" "0:a:0")
+        audio_map+=("-map" "0:a:0?")
     fi
 
     local -a _trim=()
@@ -864,7 +979,7 @@ convertToDesktopJpeg() {
             # No re-compression; just copy and ensure DateTimeOriginal is set
             cp -n "$input" "$staged"
             ;;
-        png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|tiff|tif|psd)
+        png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|cr3|crw|raf|pef|ptx|srw|rwl|3fr|mrw|nrw|erf|kdc|dcr|x3f|iiq|gpr|fff|tiff|tif|psd|jpe|jfif)
             # Convert to JPEG (sips on macOS, ImageMagick on Linux)
             debug_log "image→JPEG desktop: $input"
             _quiet image_to_jpeg "$input" "$staged" "${DESKTOP_PHOTO_QUALITY}" || true
@@ -873,7 +988,7 @@ convertToDesktopJpeg() {
             # itself stays untouched in the camera library; the file is listed in
             # logs/camera-degraded.tsv.
             if [[ ! -s "$staged" && "${RAW_PREVIEW_FALLBACK:-1}" == "1" ]]; then
-                case "$input_ext" in orf|rw2|cr2|nef|arw|dng)
+                case "$input_ext" in orf|rw2|cr2|nef|arw|dng|cr3|crw|raf|pef|ptx|srw|rwl|3fr|mrw|nrw|erf|kdc|dcr|x3f|iiq|gpr|fff)
                     if extract_raw_preview "$input" "$staged"; then
                         echo "[WARN] RAW could not be decoded (truncated?); desktop JPEG uses the embedded preview: $(basename "$input")" >&2
                         printf '%s\t%s\t%s\n' "$(date +%F_%T)" "$input" "raw-undecodable: embedded preview used" \
@@ -936,7 +1051,7 @@ convertToPortableJpeg() {
         jpg|jpeg)
             cp "$input" "$tmp_full"
             ;;
-        png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|tiff|tif|psd)
+        png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|cr3|crw|raf|pef|ptx|srw|rwl|3fr|mrw|nrw|erf|kdc|dcr|x3f|iiq|gpr|fff|tiff|tif|psd|jpe|jfif)
             debug_log "image→JPEG portable (tmp): $input"
             _quiet image_to_jpeg "$input" "$tmp_full" 95
             _quiet exiftool -m -overwrite_original -TagsFromFile "$input" \
@@ -1017,7 +1132,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
                 convertToAac "$FILE_PATH" "${DEST_DIR}/${BASE}.m4a"
             fi
             ;;
-        mp4|mov|avi|mkv|mpeg|avc|m4v|m2v|wmv|ts|m2ts|mts|flv|webm|ogv|3gp|3g2|vob|asf)
+        mp4|mov|avi|mkv|mpeg|avc|m4v|m2v|wmv|ts|m2ts|mts|flv|webm|ogv|3gp|3g2|vob|asf|mpg|mod|tod|dv|mxf|m2t|insv|divx)
             BASE="$(basename "${FILE_PATH%.*}")"
             if [[ "$TIER" == "desktop" ]]; then
                 convertToDesktopMp4 "$FILE_PATH" "${DEST_DIR}/${BASE}.m4v"
@@ -1025,7 +1140,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
                 convertToPortableMp4 "$FILE_PATH" "${DEST_DIR}/${BASE}.m4v"
             fi
             ;;
-        jpg|jpeg|png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|tiff|tif|psd)
+        jpg|jpeg|png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|cr3|crw|raf|pef|ptx|srw|rwl|3fr|mrw|nrw|erf|kdc|dcr|x3f|iiq|gpr|fff|tiff|tif|psd|jpe|jfif)
             DEST_FILE="${DEST_DIR}/$(basename "${FILE_PATH%.*}").jpg"
             if [[ "$TIER" == "desktop" ]]; then
                 convertToDesktopJpeg "$FILE_PATH" "$DEST_FILE"

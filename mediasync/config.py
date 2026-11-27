@@ -20,8 +20,10 @@ DEFAULTS = {
     "paths": {"local_root": "", "router_root": "/mnt/router-smb"},
     "ingest": {"enabled": True, "from_root": "", "verify": True, "streams": 3},
     "run": {"workers": 0, "video_workers": 2, "retry": 1, "deep_verify": False},
-    "safety": {"allow_router_inputs": False},
+    "safety": {"allow_router_inputs": False, "min_free_gb": 2, "atomic_publish": True, "source_delete_check": "full"},
     "repair": {"enabled": True, "music_sources": []},
+    "rotation": {"apply": True, "keep_originals": True, "refresh_thumbnails": True},
+    "dates": {"video_local_time": True, "archive_folder_for_undated": True, "name_before_file_date": True},
 }
 
 
@@ -74,6 +76,15 @@ class Settings:
     retry: int
     deep_verify: bool
     allow_router_inputs: bool
+    min_free_gb: float = 2.0
+    atomic_publish: bool = True
+    source_delete_check: str = "full"
+    rotation_apply: bool = True
+    rotation_keep_originals: bool = True
+    rotation_refresh_thumbnails: bool = True
+    date_video_local_time: bool = True
+    date_archive_folder_for_undated: bool = True
+    date_name_before_file_date: bool = True
     repair_enabled: bool = True
     repair_music_sources: tuple = ()
     repo: Path = REPO
@@ -122,6 +133,10 @@ class Settings:
         return self.portable_root / kind
 
     @property
+    def min_free_bytes(self) -> int:
+        return int(max(0.0, self.min_free_gb) * 1024 ** 3)
+
+    @property
     def n_workers(self) -> int:
         return self.workers if self.workers > 0 else max(1, os.cpu_count() or 2)
 
@@ -147,6 +162,11 @@ class Settings:
             "DEGRADED_LOG": str(self.logs / "camera-degraded.tsv"),
             "BUILD_PROGRESS_FILE": str(self.logs / ".camera-build-progress"),
             "DELETE_AFTER_IMPORT": "1",
+            "ATOMIC_PUBLISH": "1" if self.atomic_publish else "0",
+            "SOURCE_DELETE_CHECK": self.source_delete_check,
+            "DATE_VIDEO_LOCAL_TIME": "1" if self.date_video_local_time else "0",
+            "DATE_ARCHIVE_FOLDER_FOR_UNDATED": "1" if self.date_archive_folder_for_undated else "0",
+            "DATE_NAME_BEFORE_FILE_DATE": "1" if self.date_name_before_file_date else "0",
             "SYNC_AUTOTEE": "0",
             "MEDIASYNC_DIRS_READY": "1",          # the app creates the folders once; workers skip mkdir
             "MAX_PARALLEL_JOBS": str(self.n_workers),
@@ -169,6 +189,8 @@ def load(path: str | os.PathLike | None = None) -> Settings:
         used = sf
     p, ing, run, saf = cfg["paths"], cfg["ingest"], cfg["run"], cfg["safety"]
     rep = cfg.get("repair", {})
+    dat = cfg.get("dates", {})
+    rot = cfg.get("rotation", {})
     srcs = rep.get("music_sources") or []
     if isinstance(srcs, str):
         srcs = [srcs]
@@ -187,6 +209,15 @@ def load(path: str | os.PathLike | None = None) -> Settings:
         retry=max(0, int(run.get("retry", 1))),
         deep_verify=bool(run.get("deep_verify", False)),
         allow_router_inputs=bool(saf.get("allow_router_inputs", False)),
+        min_free_gb=float(saf.get("min_free_gb", 2)),
+        atomic_publish=bool(saf.get("atomic_publish", True)),
+        source_delete_check="header" if str(saf.get("source_delete_check", "full")).strip().lower() == "header" else "full",
+        rotation_apply=bool(rot.get("apply", True)),
+        rotation_keep_originals=bool(rot.get("keep_originals", True)),
+        rotation_refresh_thumbnails=bool(rot.get("refresh_thumbnails", True)),
+        date_video_local_time=bool(dat.get("video_local_time", True)),
+        date_archive_folder_for_undated=bool(dat.get("archive_folder_for_undated", True)),
+        date_name_before_file_date=bool(dat.get("name_before_file_date", True)),
         repair_enabled=bool(rep.get("enabled", True)),
         repair_music_sources=tuple(str(x) for x in srcs if str(x).strip()),
         settings_file=used,

@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import fsutil, native
+from . import fsutil, native, rotation
 from .config import REPO, SOURCE_TYPES
 from .engine import Engine
 from .guard import Guard, ProtectedPathError
@@ -21,8 +21,9 @@ from .repair import Repairer
 from .inventory import Verifier, is_output_media, portable_rel, scan_inventory, Inventory
 from .logs import RunLog
 from .model import Status, Task
-from .probe import ExifPool, capture_date
+from .probe import ExifPool, capture_date, configure as probe_configure
 from .runner import TaskRunner
+from .space import SpaceWatch
 from .state import State
 
 # Source folder -> (library, worker label rule). Same mapping as the stages in sync.sh.
@@ -45,6 +46,7 @@ class Ctx:
     def __init__(self, settings, status: Status, log: RunLog, state: State, guard: Guard, stop: threading.Event):
         self.settings, self.status, self.log, self.state, self.guard, self.stop = settings, status, log, state, guard, stop
         log.status = status                    # the UI counters follow what is logged
+        probe_configure(settings)
         self.engine = Engine(status, log, stop)
         self.verifier = Verifier(state, log, deep_all=settings.deep_verify, threads=16)
         self.camera_lock = threading.Lock()
@@ -92,7 +94,8 @@ class Pipeline:
         self.st = ctx.status
         self.log = ctx.log
         self.stop = ctx.stop
-        self.runner = TaskRunner(self.st, self.stop, workers=self.s.n_workers, video_workers=self.s.video_workers)
+        self.runner = TaskRunner(self.st, self.stop, workers=self.s.n_workers, video_workers=self.s.video_workers,
+                                 log=self.log)
         self.inv: Inventory | None = None
         self.unrecoverable = self._load_unrecoverable()
         self.cam_items: list[CamItem] = []
@@ -100,23 +103,80 @@ class Pipeline:
         self.combined_music_ctx: dict[str, str] = {}
         self.music_touched = False
         self.ingest_only = False
+        self.space: SpaceWatch | None = None
+        self.disk_full = False
+        self._full_lock = threading.Lock()
+        self._space_done = threading.Event()
+
+    # ======================================================================
+    # Disk space: sampled regularly for the UI; a full disk stops the run with a clear message
+    # ======================================================================
+    def _make_space_watch(self) -> SpaceWatch:
+        s = self.s
+        targets = [("source", s.local_root)] if s.local_root else []
+        if not self.ingest_only:
+            targets += [("library", s.desktop_root), ("library", s.portable_root)]
+        return SpaceWatch(targets, s.min_free_bytes)
+
+    def _check_space(self) -> bool:
+        """Refresh the disk figures shown in the UI; stop the run when a disk is (nearly) full."""
+        if self.space is None:
+            return self.disk_full
+        infos = self.space.sample()
+        self.st.disks = [(d.label, d.free, d.total, d.low) for d in infos]
+        low = [d for d in infos if d.low]
+        if low:
+            d = low[0]
+            self._abort_disk_full(f"Out of disk space: {d.label} has {fsutil.human_bytes(d.free)} free of "
+                                  f"{fsutil.human_bytes(d.total)} (minimum {fsutil.human_bytes(self.s.min_free_bytes)}). "
+                                  f"Free some space ({d.path}) and run again.")
+        return self.disk_full
+
+    def _abort_disk_full(self, msg: str) -> None:
+        with self._full_lock:
+            if self.disk_full:
+                return
+            self.disk_full = True
+        self.log.error("space", msg)
+        self.st.message = msg
+        self.st.summary = [msg]
+        self.st.stop_requested = True
+        self.stop.set()
+        self.ctx.engine.terminate_all()
+
+    def _space_loop(self) -> None:
+        while not self._space_done.wait(5.0):
+            try:
+                self._check_space()
+            except Exception:
+                pass
+
+    def _failed_for_space(self, text: str = "") -> bool:
+        """After a failed task: is a full disk the reason?"""
+        if "No space left on device" in text:
+            self._abort_disk_full("Out of disk space: a worker reported 'No space left on device'. "
+                                  "Free some space on the disk it writes to and run again.")
+        return self._check_space()
 
     # ======================================================================
     def run(self) -> None:
         st = self.st
         try:
             st.state = "running"
-            os.makedirs(self.s.staging / "tmp", exist_ok=True)
-            os.makedirs(self.s.logs / "engine", exist_ok=True)
-            self._make_folders()
-            self._import_engine_index()
-            names = ("scan", "ingest") if self.ingest_only else \
-                ("scan", "ingest", "backup", "repair", "desktop", "portable", "finalize")
-            for name in names:
-                if self.stop.is_set():
-                    break
-                getattr(self, f"phase_{name}")()
-            st.state = "stopped" if self.stop.is_set() else "done"
+            self.space = self._make_space_watch()
+            if not self._check_space():
+                threading.Thread(target=self._space_loop, name="space-watch", daemon=True).start()
+                os.makedirs(self.s.staging / "tmp", exist_ok=True)
+                os.makedirs(self.s.logs / "engine", exist_ok=True)
+                self._make_folders()
+                self._import_engine_index()
+                names = ("scan", "ingest") if self.ingest_only else \
+                    ("scan", "ingest", "backup", "rotate", "repair", "desktop", "portable", "finalize")
+                for name in names:
+                    if self.stop.is_set():
+                        break
+                    getattr(self, f"phase_{name}")()
+            st.state = "failed" if self.disk_full else "stopped" if self.stop.is_set() else "done"
         except Exception as e:                          # report, never crash silently
             import traceback
             self.log.error("pipeline", f"{type(e).__name__}: {e}")
@@ -124,6 +184,7 @@ class Pipeline:
             st.state = "failed"
             st.message = f"{type(e).__name__}: {e}"
         finally:
+            self._space_done.set()
             self.ctx.engine.terminate_all()
             self.ctx.verifier.flush()
             st.finished = time.time()
@@ -195,20 +256,23 @@ class Pipeline:
         backup_tasks = native.plan_backup(ctx, self.inv)
         combined = self.plan_combined(self.inv, dry=True)
         # files that will only arrive through the ingest still need backup / desktop / portable
-        in_cam = in_comb = 0
+        in_cam = in_cam_media = in_comb = 0
         for t in self.ingest_tasks:
             label = t.meta.get("label", "")
             c = fsutil.classify(t.name)
             if label == "UNSORTED/CAMERA":
-                in_cam += c in ("photo", "video")
+                in_cam += fsutil.is_camera_original(t.name)
+                in_cam_media += fsutil.classify(t.name) in ("photo", "video")
             elif label == "UNSORTED/MUSIC":
                 in_comb += c == "audio"
             elif label.startswith("UNSORTED/") and label != "UNSORTED/VIDEO":
                 in_comb += c in ("video", "photo")
-        n_new = len(backup_tasks) + in_cam
+        n_backup = len(backup_tasks) + in_cam                 # every camera file is archived ...
+        n_new = sum(1 for t in backup_tasks if fsutil.classify(t.name) in ("photo", "video")) + in_cam_media   # ... only media gets library copies
         n_comb = len(combined) + in_comb
+        self._plan_categories(port, todo_desktop, backup_tasks, combined)
         st.plan_phase("ingest", len(self.ingest_tasks), "files to copy")
-        st.plan_phase("backup", n_new, "files to archive")
+        st.plan_phase("backup", n_backup, "files to archive")
         st.plan_phase("desktop", len(todo_desktop) + n_new + n_comb, "outputs to build")
         st.plan_phase("portable", len(port["todo"]) + len(todo_desktop) + n_new + n_comb, "outputs to derive")
         confirmed = sum(1 for c in self.cam_items if c.d_state == "ok")
@@ -217,8 +281,46 @@ class Pipeline:
                       f"{port['ok']:,} valid portable copies"]
         self.log.info("scan", f"confirmed: {confirmed} camera files with valid desktop output; "
                               f"{port['ok']} valid portable outputs; to do: ingest {len(self.ingest_tasks)}, "
-                              f"backup {n_new}, desktop {len(todo_desktop) + n_new + n_comb}, "
+                              f"backup {n_backup}, desktop {len(todo_desktop) + n_new + n_comb}, "
                               f"portable {len(port['todo']) + len(todo_desktop) + n_new + n_comb}")
+
+    def _plan_categories(self, port: dict, todo_desktop: list, backup_tasks: list, combined: list) -> None:
+        """Per-category counters for the CATEGORIES panel: what is complete now and what this run will add."""
+        st = self.st
+        by_lib = port.get("by_lib", {})
+        todo_p, blocked_p = {}, {}
+        for t in port["todo"]:
+            todo_p[t["lib"]] = todo_p.get(t["lib"], 0) + 1
+        for t in port["blocked"]:
+            blocked_p[t["lib"]] = blocked_p.get(t["lib"], 0) + 1
+        for lib in ("MUSIC", "MOVIES", "TV", "PHOTOS"):
+            info = by_lib.get(lib, {"total": 0, "ok": 0})
+            if lib == "PHOTOS":
+                # Counted in library files, like the portable column: a RAW and its JPEG share one output file.
+                items = [c for c in self.cam_items if c.d_state != "unrecoverable"]
+                missing = {c.out_rel or c.plain_rel for c in items if c.d_state == "missing"}
+                bad = {c.out_rel for c in items if c.d_state == "bad"}
+                st.cat_plan(lib, d_total=info["total"] + len(missing), d_done=info["total"] - len(bad))
+                st.cat_plan(lib, p_total=len(missing) + len(bad))
+            else:
+                bad = blocked_p.get(lib, 0)
+                st.cat_plan(lib, d_total=info["total"], d_done=info["total"] - bad)
+            # a damaged camera output is rebuilt on the desktop side, so its portable copy is planned there
+            held = 0 if lib == "PHOTOS" else blocked_p.get(lib, 0)
+            st.cat_plan(lib, p_total=info["ok"] + todo_p.get(lib, 0) + held, p_done=info["ok"])
+        new = sum(1 for t in backup_tasks if fsutil.classify(t.name) in ("photo", "video")) \
+            + sum(1 for t in self.ingest_tasks if t.cat == "PHOTOS" and t.meta.get("label", "").endswith("CAMERA")
+                  and fsutil.classify(t.name) in ("photo", "video"))
+        st.cat_plan("PHOTOS", d_total=new, p_total=new)
+        for t in combined:
+            st.cat_plan(t.cat, d_total=1, p_total=1)
+        for t in self.ingest_tasks:
+            label = t.meta.get("label", "")
+            c = fsutil.classify(t.name)
+            if label == "UNSORTED/MUSIC" and c == "audio":
+                st.cat_plan("MUSIC", d_total=1, p_total=1)
+            elif label.startswith("UNSORTED/") and label not in ("UNSORTED/VIDEO", "UNSORTED/CAMERA") and c in ("video", "photo"):
+                st.cat_plan(t.cat, d_total=1, p_total=1)
 
     # ---------------------------------------------------------------- camera
     def plan_camera(self, inv: Inventory, *, scan_phase: bool = False) -> list[CamItem]:
@@ -247,7 +349,7 @@ class Pipeline:
             def one(n):
                 rel, size, mt, kind = n
                 try:
-                    return n, capture_date(os.path.join(root, rel), pool)
+                    return n, capture_date(os.path.join(root, rel), pool, archive_root=root)
                 except Exception:
                     return n, None
 
@@ -320,6 +422,7 @@ class Pipeline:
         todo: list[dict] = []
         ok_count = 0
         blocked = 0
+        by_lib: dict[str, dict] = {}
         for lib in ("PHOTOS", "MUSIC", "MOVIES", "TV"):
             desk = inv.desktop.get(lib, {})
             port = inv.portable.get(lib, {})
@@ -338,6 +441,7 @@ class Pipeline:
                     ref = (str(self.s.desktop(lib) / rel), size, mt) if kind != "photo" else None
                     checks.append((rel, str(self.s.portable(lib) / prel), psize, pmt, kind, ref))
             res = ctx.verifier.check_many(checks, stop=self.stop) if checks else {}
+            ok_before = ok_count
             need_desktop_check = []
             for rel, size, mt, kind, prel in entries:
                 r = res.get(rel)
@@ -366,9 +470,11 @@ class Pipeline:
                         okd = dres.get(t["rel"], (True, ""))
                         t["desktop_ok"] = okd[0]
                         t["desktop_detail"] = okd[1]
+            by_lib[lib] = {"total": len(entries), "ok": ok_count - ok_before}
         buildable = [t for t in todo if t["desktop_ok"]]
         blocked = len(todo) - len(buildable)
-        return {"todo": buildable, "blocked": [t for t in todo if not t["desktop_ok"]], "ok": ok_count}
+        return {"todo": buildable, "blocked": [t for t in todo if not t["desktop_ok"]], "ok": ok_count,
+                "by_lib": by_lib}
 
     def _output_kind(self, lib: str, rel: str) -> str | None:
         base = os.path.basename(rel)
@@ -418,7 +524,7 @@ class Pipeline:
             return
         st.begin_phase("ingest", len(tasks), "copying router → local disk (router is never modified)")
         self.log.info("ingest", f"{len(tasks)} files, {fsutil.human_bytes(sum(t.size for t in tasks))}")
-        runner = TaskRunner(st, self.stop, workers=self.s.ingest_streams)
+        runner = TaskRunner(st, self.stop, workers=self.s.ingest_streams, log=self.log)
 
         def handler(t):
             ok = native.ingest_task(self.ctx, t)
@@ -428,6 +534,7 @@ class Pipeline:
 
         failed = runner.run(tasks, handler, retries=self.s.retry)
         if failed:
+            self._failed_for_space(" ".join(t.note or "" for t in failed))
             st.advance("ingest", failed=len(failed))
             for t in failed:
                 self.log.error("ingest", f"not copied: {t.note or 'failed'}", t.src)
@@ -453,7 +560,7 @@ class Pipeline:
             st.end_phase("backup", "skipped")
             return
         st.begin_phase("backup", len(tasks), "moving originals into the camera archive")
-        runner = TaskRunner(st, self.stop, workers=4)
+        runner = TaskRunner(st, self.stop, workers=4, log=self.log)
 
         def handler(t):
             ok = native.backup_task(self.ctx, t)
@@ -467,6 +574,76 @@ class Pipeline:
         st.end_phase("backup")
         self.inv.camera = list(fsutil.scan_tree(self.s.camera))
         self.inv.unsorted["CAMERA"] = list(fsutil.scan_tree(self.s.source_dir("CAMERA")))
+
+    # ======================================================================
+    # PHASE — rotate (a rotation chosen in digiKam is written into the archive video; its outputs are rebuilt)
+    # ======================================================================
+    def phase_rotate(self):
+        s, st, ctx = self.s, self.st, self.ctx
+        if not s.rotation_apply or self.stop.is_set():
+            return
+        root = str(s.camera)
+        seen = ctx.state.load_rotation()
+        todo = [(rel, size, mt) for rel, size, mt in self.inv.camera
+                if rotation.is_candidate(rel) and seen.get(rel) != (size, mt)]
+        if not todo:
+            return
+        st.message = f"Checking {len(todo):,} archive videos for a rotation set in digiKam…"
+        self.log.info("rotate", f"{len(todo)} archive videos to check")
+        built = ctx.state.load_built()
+        done = failed = 0
+        for i in range(0, len(todo), 300):
+            if self.stop.is_set():
+                return
+            part = todo[i:i + 300]
+            info = rotation.scan([os.path.join(root, rel) for rel, _, _ in part])
+            checked = []
+            for rel, size, mt in part:
+                path = os.path.join(root, rel)
+                if path not in info:
+                    continue                                    # unreadable now: looked at again next run
+                want = rotation.wanted(*info[path])
+                if want is None:
+                    checked.append((rel, size, mt))
+                    continue
+                if self.stop.is_set():
+                    break
+                st.message = f"Rotating {os.path.basename(rel)} ({want}°), as set in digiKam…"
+                backup = (s.local_root / rotation.BACKUP_DIR / rel) if (s.rotation_keep_originals and s.local_root) else None
+                try:
+                    ok, detail = rotation.apply(ctx.guard, path, want, backup)
+                except (OSError, RuntimeError, ProtectedPathError) as e:
+                    ok, detail = False, str(e)
+                if not ok:
+                    failed += 1
+                    self.log.error("rotate", f"rotation not written: {detail}", path)
+                    continue
+                done += 1
+                self._drop_outputs(rel, built)
+                if s.rotation_refresh_thumbnails:
+                    rotation.drop_thumbnails(path)
+                self.log.info("rotate", f"{detail} written, as set in digiKam; library copies will be rebuilt", path)
+                self.log.record("video-rotation-applied.csv", ["time", "file", "rotation_before", "rotation_after", "backup"],
+                                [time.strftime("%F %T"), rel, info[path][1], want, str(backup or "")])
+                try:
+                    stt = os.stat(path)
+                    checked.append((rel, stt.st_size, stt.st_mtime_ns))
+                except OSError:
+                    pass
+            ctx.state.set_rotation(checked)
+        if done or failed:
+            self.log.info("rotate", f"{done} video(s) rotated, {failed} failed")
+
+    def _drop_outputs(self, rel: str, built: dict) -> None:
+        """Remove the desktop and portable copies made from an archive file that has just changed."""
+        y, m, d = (rel.split("/") + ["", "", ""])[:3]
+        stem = os.path.splitext(os.path.basename(rel))[0]
+        ext = "m4v" if fsutil.classify(rel) == "video" else "jpg"
+        for out in {built.get(rel) or "", f"{y}-{m}-{d}/{stem}.{ext}"} - {""}:
+            for lib_root in (self.s.desktop("PHOTOS"), self.s.portable("PHOTOS")):
+                path = str(lib_root / out)
+                if os.path.isfile(path):
+                    self._remove_damaged(path, "its camera original changed")
 
     # ======================================================================
     # PHASE — desktop
@@ -501,8 +678,10 @@ class Pipeline:
             ok = self._engine_task(t)
             if ok:
                 st.advance("desktop", done=1)
+                st.cat_advance(t.cat, "d", done=1)
                 if t.meta.get("combined"):
                     st.advance("portable", done=1)       # the same worker also built the portable copy
+                    st.cat_advance(t.cat, "p", done=1)
             return ok
 
         failed = self.runner.run(tasks, handler, retries=self.s.retry,
@@ -510,8 +689,10 @@ class Pipeline:
         if failed:
             st.advance("desktop", failed=len(failed))
             for t in failed:
+                st.cat_advance(t.cat, "d", failed=1)
                 if t.meta.get("combined"):
                     st.advance("portable", failed=1)
+                    st.cat_advance(t.cat, "p", failed=1)
         st.end_phase("desktop")
 
     def _prepare_combined(self, tasks: list[Task]) -> None:
@@ -591,6 +772,7 @@ class Pipeline:
             tail = " | ".join(res.tail[-3:])[:300]
             log.error(t.phase, f"worker failed (exit {res.rc}): {tail}", t.src)
             t.note = f"exit {res.rc}"
+            self._failed_for_space(" ".join(list(res.tail) + [m for _, m in res.problems]))
             return False
         return self._post_verify(t, res)
 
@@ -737,6 +919,7 @@ class Pipeline:
             ok = self._engine_task(t)
             if ok:
                 st.advance("portable", done=1)
+                st.cat_advance(t.cat, "p", done=1)
                 if t.meta["lib"] == "MUSIC":
                     self.music_touched = True
             return ok
@@ -745,6 +928,8 @@ class Pipeline:
                                  on_retry=lambda t: self.log.info("portable", "retrying", t.src))
         if failed:
             st.advance("portable", failed=len(failed))
+            for t in failed:
+                st.cat_advance(t.cat, "p", failed=1)
         st.end_phase("portable")
 
     # ======================================================================
@@ -782,7 +967,30 @@ class Pipeline:
                     n += 1
                 except OSError:
                     pass
+        n += self.sweep_partials()
         self.log.info("finalize", f"removed {n} stale staging folder(s)")
+
+    def sweep_partials(self) -> int:
+        """Unfinished copies a killed worker left in the libraries (".partial-<pid>-<n>.tmp", see publish_file)."""
+        n = 0
+        for root in (self.s.desktop_root, self.s.portable_root):
+            if not root.is_dir():
+                continue
+            try:
+                out = subprocess.run(["find", str(root), "-maxdepth", "6", "-type", "f", "-name", ".partial-*-*.tmp"],
+                                     capture_output=True, text=True, timeout=600).stdout.split("\n")
+            except (OSError, subprocess.SubprocessError):
+                continue
+            for f in filter(None, out):
+                pid = os.path.basename(f).split("-")[1]
+                if pid.isdigit() and os.path.isdir(f"/proc/{pid}"):
+                    continue
+                try:
+                    self.ctx.guard.remove_file(f)
+                    n += 1
+                except (OSError, ProtectedPathError):
+                    pass
+        return n
 
     def cleanup_inbox(self) -> None:
         """Remove emptied folders in the local inbox (never the type folders, never the camera archive)."""
@@ -814,6 +1022,23 @@ class Pipeline:
         r = subprocess.run(["bash", "-c", cmd, str(REPO)], env=env, capture_output=True, text=True)
         self.log.info("finalize", f"playlists generated (exit {r.returncode})")
 
+    def damaged_desktop(self, inv: Inventory) -> list[tuple[str, str, str]]:
+        """(library, file, detail) for desktop music / movie / TV files that fail verification. They have no
+        camera original to be rebuilt from, so nothing else in the confirmation would mention them."""
+        out = []
+        for lib in ("MUSIC", "MOVIES", "TV"):
+            checks = []
+            for rel, (size, mt) in inv.desktop.get(lib, {}).items():
+                kind = self._output_kind(lib, rel)
+                if kind:
+                    checks.append((rel, str(self.s.desktop(lib) / rel), size, mt, kind, None))
+            if not checks:
+                continue
+            for rel, (ok, detail) in self.ctx.verifier.check_many(checks, stop=self.stop).items():
+                if not ok and not keep_long_encode(lib, detail):
+                    out.append((lib, rel, detail))
+        return sorted(out)
+
     def confirm(self) -> None:
         """Re-scan everything and report what is confirmed complete and what is not."""
         st = self.st
@@ -826,7 +1051,8 @@ class Pipeline:
         port = self.plan_portable(inv)
         undated = 0
         lines = [
-            f"camera archive: {len(items):,} media files",
+            f"camera archive: {len(items):,} media files → {len({c.out_rel or c.plain_rel for c in items}):,} library "
+            f"photo/video files (a RAW and its JPEG share one output)",
             f"desktop confirmed: {len(items) - len(bad) - len(unrec):,}   not complete: {len(bad):,}"
             + (f"   unrecoverable originals: {len(unrec):,}" if unrec else ""),
             f"portable confirmed: {port['ok']:,}   not complete: {len(port['todo']) + len(port['blocked']):,}",
@@ -839,10 +1065,18 @@ class Pipeline:
         for it in (port["todo"] + port["blocked"])[:2000]:
             self.log.record("final-report.csv", ["time", "what", "file", "state", "detail"],
                             [time.strftime("%F %T"), "portable", it["rel"], it["reason"], it.get("desktop_detail", "")])
+        damaged = self.damaged_desktop(inv)
+        if damaged:
+            lines.append(f"damaged desktop music / movie / TV files: {len(damaged):,} (logs/final-report.csv)")
+            for lib, rel, detail in damaged[:2000]:
+                self.log.record("final-report.csv", ["time", "what", "file", "state", "detail"],
+                                [time.strftime("%F %T"), "desktop", f"{lib}/{rel}", "damaged", detail])
         st.summary = lines
         for ln in lines:
             self.log.info("confirm", ln)
-        if not bad and not port["todo"] and not port["blocked"]:
+        if damaged:
+            self.log.warn("confirm", f"not complete: {len(damaged)} damaged desktop music / movie / TV file(s)")
+        if not bad and not port["todo"] and not port["blocked"] and not damaged:
             st.summary.append("EVERYTHING CONFIRMED COMPLETE" if not unrec else
                               f"EVERYTHING CONFIRMED COMPLETE except {len(unrec)} unrecoverable original(s) "
                               f"(logs/{UNRECOVERABLE_FILE})")

@@ -345,6 +345,35 @@ DEBUG_MODE="${DEBUG_MODE:-0}"
 # Set DELETE_AFTER_IMPORT=0 to keep sources (copy-only mode).
 DELETE_AFTER_IMPORT="${DELETE_AFTER_IMPORT:-1}"
 
+# When 1 (default): a library file only ever appears complete. The bytes go to a hidden
+# ".partial-<pid>-<n>.tmp" name in the destination folder and are renamed into place once the
+# copy has the right size, so a stop, a network drop or a full disk never leaves a cut-off
+# file under the final name. 0 = the old direct move/copy.
+ATOMIC_PUBLISH="${ATOMIC_PUBLISH:-1}"
+
+# What a library copy must pass before its source is deleted from UNSORTED:
+#   full   (default) the whole file is read: FLAC/audio decoded, every video packet read,
+#          JPEG/PNG decoded. A cut-off or damaged copy keeps the source.
+#   header the old check: the container header reports a duration / dimensions.
+SOURCE_DELETE_CHECK="${SOURCE_DELETE_CHECK:-full}"
+
+# Capture date of photos / videos (read_photo_date in metadata.sh, capture_date in mediasync/probe.py):
+#   DATE_VIDEO_LOCAL_TIME=1            Apple videos use Keys:CreationDate (local time) before the UTC CreateDate
+#   DATE_ARCHIVE_FOLDER_FOR_UNDATED=1  a file without a capture date that is already in CAMERA/YYYY/MM/DD keeps that date
+#   DATE_NAME_BEFORE_FILE_DATE=1       a date in the file name is used before the file's modification date
+DATE_VIDEO_LOCAL_TIME="${DATE_VIDEO_LOCAL_TIME:-1}"
+DATE_ARCHIVE_FOLDER_FOR_UNDATED="${DATE_ARCHIVE_FOLDER_FOR_UNDATED:-1}"
+DATE_NAME_BEFORE_FILE_DATE="${DATE_NAME_BEFORE_FILE_DATE:-1}"
+
+# A source is deleted only when the library copy made from it has the same length (audio / video), within this
+# many seconds. Guards the "already in library" skip against a DIFFERENT file that resolved to the same name
+# (two discs / two episodes with one title). 0 = do not compare.
+SOURCE_DELETE_DURATION_TOLERANCE="${SOURCE_DELETE_DURATION_TOLERANCE:-2}"
+
+# Seconds a job waits for the name-reservation lock of a date folder (.unique_dest.lock) before it gives up
+# with an error instead of waiting for ever on a lock left by a stopped job. 0 = wait for ever (old behaviour).
+UNIQUE_DEST_LOCK_TIMEOUT="${UNIQUE_DEST_LOCK_TIMEOUT:-120}"
+
 # When 1 (default): skip files whose destination already exists and is non-empty
 # (incremental / re-run safe mode).  Set to 0 to always re-encode everything.
 SKIP_IF_EXISTS="${SKIP_IF_EXISTS:-1}"

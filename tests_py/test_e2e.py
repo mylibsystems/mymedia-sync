@@ -74,10 +74,19 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue((p / rel).is_file(), f"portable missing {rel}")
         # inbox emptied of everything supported
         left = [q.name for q in (self.local / "UNSORTED").rglob("*") if q.is_file()]
-        self.assertEqual(left, ["readme.txt"])
+        self.assertEqual(left, [])                                      # every camera file, whatever its format, was archived
+        archived = [q.name for q in (self.local / "CAMERA").rglob("*") if q.is_file()]
+        self.assertIn("readme.txt", archived)
+        self.assertNotIn(".DS_Store", archived)
         # logs with checksums on the local disk
         self.assertIn("sha256", (self.local / "logs/manifest.csv").read_text())
         self.assertFalse(list(self.router.rglob(".media-sync-staging-*")))
+        # per-category progress is complete at the end: every category line has done == total, desktop and portable
+        import re
+        lines = re.findall(r"^\s+(MUSIC|MOVIES|TV|PHOTOS)\s+desktop (\d+)/(\d+)\s+portable (\d+)/(\d+)", r.stdout, re.M)
+        self.assertTrue({"MUSIC", "PHOTOS"} <= {x[0] for x in lines}, r.stdout[-800:])
+        for name, dd, dt, pd, pt in lines:
+            self.assertEqual((dd, pd), (dt, pt), f"{name} not complete: {dd}/{dt} {pd}/{pt}")
 
     def test_2_second_run_changes_nothing(self):
         snap1 = files(self.t, skip=("local/logs", "local/.mediasync", "router.sha"))
@@ -102,7 +111,8 @@ class EndToEnd(unittest.TestCase):
         r = self.run_app()
         self.assertIn("EVERYTHING CONFIRMED COMPLETE", r.stdout, r.stdout[-2500:])
         self.assertEqual((self.local / "CAMERA/2026/10/20/IMG_1.jpg").read_bytes(), archived)       # never overwritten
-        self.assertTrue((self.local / "CAMERA/2026/10/20/IMG_1_1.jpg").is_file())
+        self.assertFalse((self.local / "CAMERA/2026/10/20/IMG_1_1.jpg").exists())                  # never renamed
+        self.assertTrue(other.is_file())                                                            # left in the inbox
         coll = (self.local / "logs/collisions.csv").read_text()
         self.assertIn("2026/10/20/IMG_1.jpg", coll)
         self.assertGreater(len((self.local / "logs/collisions.csv").read_text().splitlines()), 1)

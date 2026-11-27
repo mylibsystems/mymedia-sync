@@ -103,6 +103,16 @@ class Guard:
             raise ProtectedPathError(f"camera library never overwrites: {dst}")
         os.rename(tmp, dst)
 
+    def rewrite_camera_file(self, tmp, dst) -> None:
+        """The ONE sanctioned change of an existing camera file: a header-only rewrite (video rotation) that the
+        caller prepared as ".<name>.rot-tmp" beside the original and verified to hold the same streams."""
+        rt, rd = _real(tmp), _real(dst)
+        if not _inside(rd, self.camera) or rd == self.camera or not os.path.isfile(rd):
+            raise ProtectedPathError(f"not an existing file of the camera library: {rd}")
+        if rt.parent != rd.parent or rt.name != f".{rd.name}.rot-tmp" or not os.path.isfile(rt):
+            raise ProtectedPathError(f"not the prepared rewrite of {rd.name}: {rt}")
+        os.replace(rt, rd)
+
     def remove_temp_in_camera(self, tmp) -> None:
         """Remove OUR OWN unfinished temp file (named .*.partial-*) from the camera library."""
         rt = _real(tmp)

@@ -5,10 +5,14 @@
 # Leave empty until the local disk is ready: the app refuses to run without it
 # (unless [safety] allow_router_inputs = true).
 local_root  = "/mnt/media-local"
-# Router disk (NFS mount) holding LIBRARY.DESKTOP and LIBRARY.PORTABLE. Use NFS, not SMB: SMB cannot represent
-# names ending in a dot and creates twin folders for them.
+# Router disk holding LIBRARY.DESKTOP and LIBRARY.PORTABLE.
+# SMB since 26 Nov 2026: over the NFS mount (soft, 3 s timeout) every large write failed with an I/O error
+# ("nfs: server not responding, timed out"); the same 16.5 GB file copied over SMB byte for byte.
+# Known cost of SMB: it cannot represent names ending in a dot or holding a backslash. Six music albums
+# (105 files) show up under scrambled names here and would get a twin folder if new tracks were imported
+# into them; switch back to "/mnt/router-nfs" for such an import.
 # Nothing is ever moved or deleted there except the library outputs this app builds.
-router_root = "/mnt/router-nfs"
+router_root = "/mnt/router-smb"
 
 [ingest]
 # Copy CAMERA and UNSORTED from the router to the local disk (copy only, checksums logged).
@@ -25,6 +29,14 @@ deep_verify   = false # true = always re-decode every output
 
 [safety]
 allow_router_inputs = false
+# The run stops with a clear message when a disk it writes to has less free space than this (GB). 0 = never stop.
+min_free_gb = 2
+# true = a library file only ever appears complete: it is copied under a hidden temporary name in its folder
+# and renamed into place (a stop, a network drop or a full disk leaves no cut-off file under the final name).
+atomic_publish = true
+# What a library copy must pass before its source is deleted from UNSORTED: "full" = the whole file is read
+# (audio decoded, every video packet read, picture decoded); "header" = only the header (the old check).
+source_delete_check = "full"
 
 
 [repair]
@@ -32,3 +44,24 @@ allow_router_inputs = false
 # its own tags and cover art; the damaged original is saved to <local_root>/repair-backup first.
 enabled = true
 music_sources = ["/run/media/roman/MEDIA-SD/MUSIC"]
+
+[dates]
+# The day a photo / video is filed under. All three are corrections of earlier behaviour; false = as before.
+# iPhone videos: use the local capture time (Keys:CreationDate), not the UTC CreateDate (evening clips landed on the next day).
+video_local_time = true
+# A file without any capture date that already sits in CAMERA/YYYY/MM/DD keeps that date (its modification date
+# changes whenever digiKam or another tool edits the file).
+archive_folder_for_undated = true
+# A date in the file name (20161021_192143.jpg, IMG-20200101-WA0001.jpg) is used before the file's modification date.
+name_before_file_date = true
+
+[rotation]
+# A video rotated in digiKam gets that rotation written into its track header in the CAMERA archive, so VLC and
+# every other player show it the same way (digiKam only writes an XMP tag that players ignore). Header only: the
+# audio / video streams are compared bit for bit first; name and modification time stay. Its library copies are
+# removed and rebuilt in the same run.
+apply = true
+# The untouched original is first copied to <local_root>/BACKUPS/video-rotation-originals/.
+keep_originals = true
+# Remove the file manager's cached thumbnail of a rotated video so a fresh one is drawn.
+refresh_thumbnails = true

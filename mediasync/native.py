@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 from . import fsutil
 from .guard import ProtectedPathError
@@ -117,6 +118,7 @@ def ingest_task(ctx, task) -> bool:
         return False
     except OSError as e:
         log.error("ingest", f"copy failed: {e}", src)
+        task.note = f"copy failed: {e}"
         _drop_tmp(ctx, tmp, is_camera)
         return False
 
@@ -144,7 +146,7 @@ def plan_backup(ctx, inv) -> list:
     tasks = []
     root = ctx.settings.source_dir("CAMERA")
     for rel, size, mt in inv.unsorted.get("CAMERA", []):
-        if fsutil.classify(os.path.basename(rel)) not in ("photo", "video"):
+        if not fsutil.is_camera_original(os.path.basename(rel)):
             continue
         tasks.append(Task(ctx.next_id(), "backup", "file", os.path.basename(rel), str(root / rel), size,
                           meta={"rel": rel, "mtime_ns": mt}))
@@ -155,6 +157,12 @@ def backup_task(ctx, task) -> bool:
     from .probe import capture_date
     log, guard, s = ctx.log, ctx.guard, ctx.settings
     src = task.src
+    why = _bad_original(src, task.size)
+    if why:
+        # A bad original is never moved into the camera archive: it stays in the inbox, listed once.
+        _note_bad_original(ctx, src, task.size, why)
+        task.note = f"bad original left in the inbox ({why})"
+        return True
     task.step = "dating"
     d = capture_date(src, ctx.exif())
     if d is None:
@@ -166,12 +174,18 @@ def backup_task(ctx, task) -> bool:
     name = os.path.basename(src)
     base, ext = os.path.splitext(name)
     task.step = "archiving"
-    with ctx.camera_lock:                       # names are allocated one at a time
+    with ctx.camera_lock:                       # one original at a time
         try:
             dest, status = _allocate(ctx, src, ddir, base, ext, task.size)
         except OSError as e:
             log.error("backup", f"cannot inspect the archive: {e}", src)
             return False
+        if status == "collision":
+            # Same name, different content (very unlikely): never rename, never overwrite; the original stays put.
+            log.collision("backup", src, dest, "(left unprocessed in the inbox)", os.path.getsize(dest),
+                          fsutil.sha256_file(dest), task.size, fsutil.sha256_file(src))
+            task.note = "name collision: left in the inbox"
+            return True
         if status == "identical":
             try:
                 guard.remove_file(src)
@@ -213,25 +227,83 @@ def backup_task(ctx, task) -> bool:
 
 
 def _allocate(ctx, src, ddir, base, ext, size):
-    """First free name (name, name_1, ...). If a file with the same bytes is already there the
-    original is considered archived; a different file with the same name is a collision:
-    nothing is overwritten, the original is stored under the next free name and both
-    checksums are logged."""
+    """(path, status) for an original that is to enter the archive.
+
+    "identical": the same bytes are already archived (under the plain name or an old "_N" twin) -> the inbox copy
+    is redundant.  "collision": the plain name belongs to a different file.  "new": the plain name is free."""
+    plain = os.path.join(ddir, f"{base}{ext}")
+    if not os.path.lexists(plain):
+        return plain, "new"
+    sha = None
     i = 0
-    collided_with = None
-    while True:
-        cand = os.path.join(ddir, f"{base}{ext}" if i == 0 else f"{base}_{i}{ext}")
-        if not os.path.lexists(cand):
-            if collided_with:
-                a = fsutil.sha256_file(collided_with)
-                b = fsutil.sha256_file(src)
-                ctx.log.collision("backup", src, collided_with, cand, os.path.getsize(collided_with), a, size, b)
-            return cand, "new"
+    cand = plain
+    while os.path.lexists(cand):
         try:
-            same = os.path.getsize(cand) == size and fsutil.sha256_file(cand) == fsutil.sha256_file(src)
+            if os.path.getsize(cand) == size:
+                sha = sha or fsutil.sha256_file(src)
+                if fsutil.sha256_file(cand) == sha:
+                    return cand, "identical"
         except OSError:
-            same = False
-        if same:
-            return cand, "identical"
-        collided_with = collided_with or cand
+            pass
         i += 1
+        cand = os.path.join(ddir, f"{base}_{i}{ext}")
+    return plain, "collision"
+
+
+def _bad_original(path, size):
+    """Why this camera original must not enter the archive, or "" when it looks usable."""
+    path = str(path)
+    if size <= 0:
+        return "empty file"
+    kind = fsutil.classify(os.path.basename(path))
+    if kind == "photo" and path.lower().endswith((".jpg", ".jpeg")):
+        ok, detail = fsutil.jpeg_check(path)
+        if not ok and detail.startswith("truncated") and _jpeg_decodes(path):
+            return ""                  # e.g. Olympus appends extra data after the end-of-image marker
+        return "" if ok else detail
+    if kind == "video" and not _video_readable(path):
+        return "unreadable video"
+    return ""
+
+
+def _jpeg_decodes(path):
+    """The whole picture decodes without a single warning (so it is not cut off)."""
+    import subprocess
+    try:
+        r = subprocess.run(["magick", path, "-resize", "1x1", "null:"], capture_output=True, text=True, timeout=300)
+        return r.returncode == 0 and not r.stderr.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _video_readable(path):
+    """ffprobe can read the container and reports a length (warnings such as a missing QuickTime chapter
+    track, common on camera files, do not matter)."""
+    import subprocess
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                            "default=nw=1:nk=1", path], capture_output=True, text=True, timeout=120)
+        return r.returncode == 0 and float(r.stdout.strip().splitlines()[0]) > 0
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return False
+
+
+def _note_bad_original(ctx, path, size, why):
+    """Warn and list a bad original the first time it is seen; later runs stay quiet about it."""
+    seen = getattr(ctx, "_bad_seen", None)
+    if seen is None:
+        seen = ctx._bad_seen = set()
+        f = ctx.settings.logs / "bad-originals-left-in-inbox.csv"
+        try:
+            import csv
+            with open(f, newline="") as fh:
+                seen.update((r[1], r[2]) for r in list(csv.reader(fh))[1:] if len(r) > 2)
+        except OSError:
+            pass
+    key = (str(path), str(size))
+    if key in seen:
+        return
+    seen.add(key)
+    ctx.log.record("bad-originals-left-in-inbox.csv", ["time", "file", "size", "problem"],
+                   [time.strftime("%F %T"), str(path), str(size), why])
+    ctx.log.warn("backup", f"bad original (not archived, left in the inbox): {why}", str(path))

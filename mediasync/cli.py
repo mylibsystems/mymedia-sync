@@ -88,6 +88,7 @@ def main(argv=None) -> int:
         ctx.engine.terminate_all()
 
     signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGHUP, request_stop)    # terminal closed / ssh dropped: stop the workers too, never orphan them
     th.start()
     use_tui = sys.stdout.isatty() and not args.plain and os.environ.get("TERM", "") not in ("", "dumb")
     try:

@@ -16,6 +16,11 @@ def make_snapshot(kind="mid", n_active=3, n_queue=500, state="running"):
     st.plan_phase("backup", 600)
     st.plan_phase("desktop", 46072)
     st.plan_phase("portable", 64789)
+    st.cat_plan("MUSIC", d_total=10286, d_done=10286, p_total=10286, p_done=10283)
+    st.cat_plan("MOVIES", d_total=69, d_done=69, p_total=69, p_done=69)
+    st.cat_plan("TV", d_total=1170, d_done=1170, p_total=1170, p_done=1100)
+    st.cat_plan("PHOTOS", d_total=69028, d_done=68990, p_total=69028, p_done=66208)
+    st.cat_advance("PHOTOS", "d", done=7, failed=2)
     st.slots = 8
     st.workers_now = 3
     st.state = state
@@ -33,7 +38,8 @@ def make_snapshot(kind="mid", n_active=3, n_queue=500, state="running"):
         st.phases["ingest"].state = "done"
         st.phases["backup"].state = "skipped"
         for i in range(n_active):
-            t = Task(i, "desktop", ["photo", "video", "audio", "file"][i % 4], names[i % len(names)], "x", 1000 + i)
+            t = Task(i, "desktop", ["photo", "video", "audio", "file"][i % 4], names[i % len(names)], "x", 1000 + i,
+                     meta={"lib": ["PHOTOS", "MOVIES", "MUSIC", "TV"][i % 4]})
             t.step, t.pct, t.started, t.speed = "converting image", (None if i % 2 else 41.5), time.time() - 75 * i, "3.2x"
             st.active[i] = t
         for i in range(n_queue):
@@ -70,6 +76,20 @@ class LayoutTests(unittest.TestCase):
                     for rows, cols in sizes:
                         for off in (0, 7, 10_000):
                             self.check(snap, rows, cols, q_offset=off, log_dir="/mnt/local/logs", mbps=12.5)
+
+    def test_categories_show_name_files_and_percent(self):
+        snap = make_snapshot("mid", 4, 10)
+        for rows, cols in ((30, 120), (30, 90), (24, 70)):
+            text = ["".join(t for t, _ in row) for row in compose(snap, rows, cols, time.time())]
+            line = next(r for r in text if r.strip().startswith("MUSIC") or r.startswith(" MUSIC"))
+            self.assertIn("10,286/10,286", line)
+            self.assertIn("100%", line)
+            photos = next(r for r in text if r.startswith(" PHOTOS"))
+            self.assertIn("68,997/69,028", photos)
+            self.assertIn(" 99%", photos)
+            self.assertIn("✖2", photos)
+        short = ["".join(t for t, _ in row) for row in compose(snap, 15, 100, time.time())]
+        self.assertTrue(any("CATEGORIES" in r for r in short))      # even the smallest screen names them
 
     def test_ascii_fallback(self):
         snap = make_snapshot("mid", 4, 50)

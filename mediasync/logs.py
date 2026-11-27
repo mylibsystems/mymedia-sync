@@ -93,7 +93,8 @@ class RunLog:
                     ["time", "phase", "wanted", "existing", "stored_as", "existing_size", "existing_sha256",
                      "new_size", "new_sha256"],
                     [time.strftime("%F %T"), phase, wanted, existing, kept_as, size_a, sha_a, size_b, sha_b])
-        self.warn(phase, f"name collision, nothing overwritten (stored as {kept_as})", wanted)
+        where = kept_as if kept_as.startswith("(") else f"(stored as {kept_as})"
+        self.warn(phase, f"name collision, nothing overwritten {where}", wanted)
 
     def close(self) -> None:
         with self._lock:

@@ -11,8 +11,9 @@ make test
 
 `make` runs `python3 -m mediasync`, a single terminal app with the phases
 **Scan/verify → Ingest → Backup → Desktop → Portable**. The UI has a fixed layout that fits the
-terminal (only the UP NEXT list scrolls): overall progress and ETA, per-phase bars, per-file
-progress for every running worker, and issues. Keys: `q` quit, `p` pause, arrows/PgUp/PgDn scroll.
+terminal (only the UP NEXT list scrolls): overall progress and ETA, a CATEGORIES panel (MUSIC, MOVIES, TV,
+PHOTOS: files complete / total and % in LIBRARY.DESKTOP and LIBRARY.PORTABLE), per-phase bars, per-file
+progress for every running worker (tagged with its category), and issues. Keys: `q` quit, `p` pause, arrows/PgUp/PgDn scroll.
 `--plain` gives plain-text output.
 
 * **Encoding is unchanged.** All ffmpeg / magick / exiftool / flac commands still run in
@@ -22,8 +23,30 @@ progress for every running worker, and issues. Keys: `q` quit, `p` pause, arrows
   Nothing on the router is moved or deleted, except the library outputs the app rebuilds.
 * **CAMERA is protected.** Never deleted, overwritten or renamed (`mediasync/guard.py`, unit-tested).
 * **Always verified.** Every run scans all files; zero-length, corrupt, truncated or short outputs are
-  detected (JPEG structure, ffprobe duration vs. source, tail decode) and rebuilt. Collisions never
-  overwrite: both versions are kept and logged with checksums in `<local_root>/logs`.
+  detected (JPEG structure, ffprobe duration vs. source, tail decode) and rebuilt. Moving camera
+  originals from UNSORTED into CAMERA: every file from a camera card is archived whatever its format (RAW,
+  video, `.ORI`, sidecars; only OS noise like `.DS_Store` is skipped), and known photo/video formats also get
+  library copies. A copy that is already archived (same bytes) is removed from UNSORTED;
+  an empty or unreadable original is never archived and stays in UNSORTED (listed once in
+  `bad-originals-left-in-inbox.csv`); a different file with the same name is never renamed or overwritten, it
+  stays in UNSORTED with a warning and both checksums in `collisions.csv`.
+* **Filed under the local capture day** (`[dates]` in `settings.toml`). iPhone videos use the local capture time
+  (`Keys:CreationDate`), not the UTC `CreateDate`; a file without any capture date keeps the date of the
+  `CAMERA/YYYY/MM/DD` folder it already sits in, else a date in its name, and only then its modification date.
+* **A rotation set in digiKam reaches every player** (`[rotation]` in `settings.toml`). digiKam stores a video's
+  rotation as an XMP tag that players ignore; the run writes it into the track header of the MP4 / MOV in
+  `CAMERA` (header only, streams compared bit for bit, name and date kept, original copied to
+  `BACKUPS/video-rotation-originals/`), drops the stale file-manager thumbnail and rebuilds the library copies.
+  This is the one change the app makes to an archived file. `tools/apply_digikam_rotation.py` does the same
+  from digiKam's database for files that carry no XMP tag.
+* **A library file only ever appears complete** (`[safety] atomic_publish`, default `true`). A finished
+  output is copied under a hidden temporary name in its destination folder (`.partial-<pid>-<n>.tmp`), its size
+  is compared, and it is renamed into place. A stop, a network drop or a full disk leaves no cut-off file
+  under the final name; leftovers of a killed worker are removed in the finalize step.
+* **A source is deleted only after its library copy was read in full** (`[safety] source_delete_check`,
+  default `"full"`): FLAC and other audio are decoded, every video packet is read, JPEG/PNG are decoded. A
+  copy that is missing, cut off or damaged keeps the source in UNSORTED and logs an error (a cut-off file
+  still reports its full length in the header, which is all the old check, `"header"`, looked at).
 
 The old bash orchestration is still available as `make legacy-sync`.
 
