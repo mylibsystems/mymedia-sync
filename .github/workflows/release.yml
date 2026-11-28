@@ -41,8 +41,23 @@ jobs:
       - name: Install the media tools and commitizen
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q ffmpeg flac libimage-exiftool-perl imagemagick
+          sudo apt-get install -y -q ffmpeg flac libimage-exiftool-perl imagemagick \
+            libfdk-aac-dev libx264-dev libzimg-dev zlib1g-dev
           python -m pip install -q commitizen
+
+      # Encoding needs ffmpeg with libfdk_aac (exact v2 AAC parity), which distro ffmpeg lacks.
+      # make build-ffmpeg builds it into ./.ffmpeg; it is cached per build-ffmpeg.sh and, being
+      # nonfree, never leaves the runner (.ffmpeg is gitignored, so it is not in the tarball).
+      - name: Restore the libfdk_aac ffmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: .ffmpeg
+          key: ffmpeg-fdk-${{ runner.os }}-${{ hashFiles('build-ffmpeg.sh') }}
+
+      - name: Build ffmpeg with libfdk_aac
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: make build-ffmpeg
 
       - name: Tests
         run: |
