@@ -2,7 +2,7 @@
 name = "cz_conventional_commits"
 tag_format = "v$version"
 version_scheme = "semver"
-version = "1.0.0"
+version = "1.1.0"
 version_files = [
     ".cz.toml:version",
     "mediasync/__init__.py:__version__",
