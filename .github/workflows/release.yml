@@ -28,13 +28,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.ref_name }} # the branch, not a detached HEAD, so the bump can be pushed back
           fetch-depth: 0 # full history + tags for commitizen
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
@@ -45,7 +45,14 @@ jobs:
           python -m pip install -q commitizen
 
       - name: Tests
-        run: make test
+        run: |
+          set -o pipefail
+          if ! make test 2>&1 | tee test.log; then
+            # Job logs need a sign-in; annotations are public, so the failure is readable via the API.
+            msg="$(grep -v 'ResourceWarning\|tracemalloc' test.log | tail -n 60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=make test failed::$msg"
+            exit 1
+          fi
 
       - name: Decide what this run does
         id: plan
