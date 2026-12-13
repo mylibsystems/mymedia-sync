@@ -82,3 +82,11 @@ library_photos = "month"
 # Changing it on an existing archive: python3 tools/migrate_camera_layout.py --apply (close digiKam first; it
 # rescans the new folders). The sync refuses to run while the archive and this setting disagree.
 camera = "model"
+
+[imports]
+# Extra backup of every NEW camera original: while it is archived from UNSORTED into CAMERA, the same file is also
+# copied (checksum-verified) to <local_root>/<folder>/<session date>/, one flat folder per sync session named by
+# the day the run started (2026-12-30). A name already taken there by a different file gets _1, _2 ...
+# Write-only: the sync never reads, changes or deletes anything in it; CAMERA is always filled from UNSORTED.
+enabled = true
+folder  = "IMPORTS"

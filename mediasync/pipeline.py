@@ -51,6 +51,7 @@ class Ctx:
         self.engine = Engine(status, log, stop)
         self.verifier = Verifier(state, log, deep_all=settings.deep_verify, threads=16)
         self.camera_lock = threading.Lock()
+        self.session_date = time.strftime("%Y-%m-%d")     # the IMPORTS folder of this run
         self._ids = itertools.count(1)
         self._exif: ExifPool | None = None
         self._exif_lock = threading.Lock()

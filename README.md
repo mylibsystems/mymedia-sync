@@ -10,7 +10,7 @@ make test
 ```
 
 `make` runs `python3 -m mediasync`, a single terminal app with the phases
-**Scan/verify → Ingest → Backup → Desktop → Portable**. The UI has a fixed layout that fits the
+**Scan/verify → Ingest → Backup (UNSORTED → IMPORTS + CAMERA) → Desktop → Portable**. The UI has a fixed layout that fits the
 terminal (only the UP NEXT list scrolls): overall progress and ETA, a CATEGORIES panel (MUSIC, MOVIES, TV,
 PHOTOS: files complete / total and % in LIBRARY.DESKTOP and LIBRARY.PORTABLE), per-phase bars, per-file
 progress for every running worker (tagged with its category), and issues. Keys: `q` quit, `p` pause, arrows/PgUp/PgDn scroll.
@@ -22,6 +22,12 @@ progress for every running worker (tagged with its category), and issues. Keys: 
   logs and staging are there too. Ingest copies them from the router (copy only, checksums logged).
   Nothing on the router is moved or deleted, except the library outputs the app rebuilds.
 * **CAMERA is protected.** Never deleted, overwritten or renamed (`mediasync/guard.py`, unit-tested).
+* **IMPORTS: an extra copy of every new original.** While a new original is archived from UNSORTED into CAMERA
+  it is also copied, checksum-verified, to `<local_root>/IMPORTS/<session date>/`: one flat folder per sync
+  session, named by the day the run started (`IMPORTS/2026-12-30/`), holding only the files that session
+  imported. A name already taken there by a different file gets `_1`, `_2` ... The folder is write-only
+  (nothing is read from it, CAMERA is always filled from UNSORTED); if the copy fails the original stays in
+  UNSORTED. `[imports] enabled` / `folder` in `settings.toml`; every copy is listed in `logs/imports.csv`.
 * **Always verified.** Every run scans all files; zero-length, corrupt, truncated or short outputs are
   detected (JPEG structure, ffprobe duration vs. source, tail decode) and rebuilt. Moving camera
   originals from UNSORTED into CAMERA: every file from a camera card is archived whatever its format (RAW,

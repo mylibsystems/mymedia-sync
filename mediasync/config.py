@@ -27,6 +27,7 @@ DEFAULTS = {
     "rotation": {"apply": True, "keep_originals": True, "refresh_thumbnails": True},
     "dates": {"video_local_time": True, "archive_folder_for_undated": True, "name_before_file_date": True},
     "layout": {"library_photos": "day", "camera": "date"},
+    "imports": {"enabled": True, "folder": "IMPORTS"},
 }
 
 
@@ -90,6 +91,8 @@ class Settings:
     date_name_before_file_date: bool = True
     library_photos: str = "day"
     camera_layout: str = "date"
+    imports_enabled: bool = True
+    imports_folder: str = "IMPORTS"
     repair_enabled: bool = True
     repair_music_sources: tuple = ()
     repo: Path = REPO
@@ -111,6 +114,14 @@ class Settings:
     @property
     def camera(self) -> Path:
         return self.inputs_root / "CAMERA"
+
+    @property
+    def imports(self) -> Path | None:
+        """Extra copy of every new camera original, one flat folder per sync session; None = off. Write-only:
+        no phase ever reads it."""
+        if not self.imports_enabled or self.local_root is None or not self.imports_folder:
+            return None
+        return self.local_root / self.imports_folder
 
     @property
     def logs(self) -> Path:
@@ -199,6 +210,7 @@ def load(path: str | os.PathLike | None = None) -> Settings:
     dat = cfg.get("dates", {})
     rot = cfg.get("rotation", {})
     lay = cfg.get("layout", {})
+    imp = cfg.get("imports", {})
     srcs = rep.get("music_sources") or []
     if isinstance(srcs, str):
         srcs = [srcs]
@@ -228,6 +240,8 @@ def load(path: str | os.PathLike | None = None) -> Settings:
         date_name_before_file_date=bool(dat.get("name_before_file_date", True)),
         library_photos=layout.normalize(lay.get("library_photos", "day")),
         camera_layout=layout.normalize_camera(lay.get("camera", "date")),
+        imports_enabled=bool(imp.get("enabled", True)),
+        imports_folder=str(imp.get("folder", "IMPORTS") or "").strip().strip("/"),
         repair_enabled=bool(rep.get("enabled", True)),
         repair_music_sources=tuple(str(x) for x in srcs if str(x).strip()),
         settings_file=used,

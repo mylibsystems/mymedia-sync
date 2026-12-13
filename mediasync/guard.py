@@ -113,6 +113,26 @@ class Guard:
             raise ProtectedPathError(f"not the prepared rewrite of {rd.name}: {rt}")
         os.replace(rt, rd)
 
+    def add_new_file(self, tmp, dst) -> None:
+        """Publish a finished temp file as dst in the same folder, outside the camera library and the router
+        copies (the IMPORTS copies). Never overwrites."""
+        rd, rt = self.check_write(dst), self.check_write(tmp)
+        if rt.parent != rd.parent:
+            raise ProtectedPathError(f"temp file must live beside its destination: {rt}")
+        if os.path.lexists(rd):
+            raise ProtectedPathError(f"never overwrites: {rd} already exists")
+        os.rename(rt, rd)
+
+    def remove_own_temp(self, tmp) -> None:
+        """Remove OUR OWN unfinished temp file (named .*.partial-*) outside the camera library."""
+        rt = self.check_write(tmp)
+        if not (rt.name.startswith(".") and ".partial-" in rt.name):
+            raise ProtectedPathError(f"refusing to delete a non-temp file: {rt}")
+        try:
+            os.unlink(rt)
+        except FileNotFoundError:
+            pass
+
     def remove_temp_in_camera(self, tmp) -> None:
         """Remove OUR OWN unfinished temp file (named .*.partial-*) from the camera library."""
         rt = _real(tmp)

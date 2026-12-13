@@ -201,6 +201,12 @@ def backup_task(ctx, task) -> bool:
             log.info("backup", f"name taken in {os.path.relpath(ddir, s.camera)} by a different file: "
                                f"archived as {os.path.basename(dest)}", src)
             task.note = f"archived as {os.path.basename(dest)}"
+        try:
+            import_copy(ctx, src, task.size, task.id)       # the extra copy exists before the original moves
+        except OSError as e:
+            log.error("backup", f"extra copy to IMPORTS failed; the original stays in the inbox: {e}", src)
+            task.note = "extra copy failed: left in the inbox"
+            return False
         os.makedirs(ddir, exist_ok=True)
         try:
             if fsutil.same_filesystem(src, ddir):
@@ -231,6 +237,54 @@ def backup_task(ctx, task) -> bool:
         pass
     task.meta["dest"] = str(dest)
     return True
+
+
+IMPORTS_HEADER = ["time", "session", "source", "copy", "size", "sha256"]
+
+
+def session_date(ctx) -> str:
+    """The day this sync session started (YYYY-MM-DD): one IMPORTS folder per session, also across midnight."""
+    d = getattr(ctx, "session_date", None)
+    if not d:
+        d = ctx.session_date = time.strftime("%Y-%m-%d")
+    return d
+
+
+def import_copy(ctx, src, size, tid=0):
+    """Extra copy of a NEW original into <imports>/<session date>/ (flat, no subfolders), checksum-verified.
+
+    A name taken by a different file gets the next free "_N"; the same bytes already there (an earlier try of this
+    session) are not copied twice. Returns the copy's path, None when [imports] is off; raises OSError on failure.
+    The folder is write-only for this program: the camera archive is always filled from the inbox, never from it."""
+    root = ctx.settings.imports
+    if root is None:
+        return None
+    session = session_date(ctx)
+    ddir = os.path.join(root, session)
+    os.makedirs(ddir, exist_ok=True)
+    base, ext = os.path.splitext(os.path.basename(src))
+    dest, sha, i = os.path.join(ddir, base + ext), None, 0
+    while os.path.lexists(dest):
+        if os.path.getsize(dest) == size:
+            sha = sha or fsutil.sha256_file(src)
+            if fsutil.sha256_file(dest) == sha:
+                return dest
+        i += 1
+        dest = os.path.join(ddir, f"{base}_{i}{ext}")
+    tmp = os.path.join(ddir, f".{os.path.basename(dest)}.partial-{os.getpid()}-{tid}")
+    try:
+        got, total = fsutil.copy_verified(src, tmp)
+        if total != size or fsutil.sha256_file(tmp) != got:
+            raise OSError("the copy does not match the original")
+        ctx.guard.add_new_file(tmp, dest)
+    except OSError:
+        try:
+            ctx.guard.remove_own_temp(tmp)
+        except OSError:
+            pass
+        raise
+    ctx.log.record("imports.csv", IMPORTS_HEADER, [_now(), session, str(src), dest, total, got])
+    return dest
 
 
 def camera_model(pool, path) -> str:
