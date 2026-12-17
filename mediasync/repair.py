@@ -115,8 +115,9 @@ class Repairer:
         self.s, self.log, self.guard, self.verifier, self.stop = settings, log, guard, verifier, stop
         srcs = [Path(p) for p in getattr(settings, "repair_music_sources", ())]
         inbox = getattr(settings, "unsorted", None)         # good copies dropped into UNSORTED/MUSIC count too
-        if inbox is not None and (Path(inbox) / "MUSIC").is_dir():
-            srcs.append(Path(inbox) / "MUSIC")
+        music = getattr(settings, "folder", lambda kind: kind)("MUSIC")
+        if inbox is not None and (Path(inbox) / music).is_dir():
+            srcs.append(Path(inbox) / music)
         self.sources = [p for p in srcs if p.is_dir()]
         self._by_md5: dict[str, list[str]] = {}
         self._good: dict[str, bool] = {}

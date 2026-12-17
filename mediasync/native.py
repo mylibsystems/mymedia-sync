@@ -22,14 +22,15 @@ def plan_ingest(ctx, stop) -> tuple[list, list[str]]:
     if not s.ingest_enabled or s.local_root is None:
         return [], ["ingest disabled"]
     src_root = s.ingest_from
-    if not (src_root / "UNSORTED").is_dir() and not (src_root / "CAMERA").is_dir():
+    src_unsorted, src_camera = src_root / s.folder("UNSORTED"), src_root / s.folder("CAMERA")
+    if not src_unsorted.is_dir() and not src_camera.is_dir():
         return [], [f"ingest source not available: {src_root}"]
     if os.path.realpath(src_root) == os.path.realpath(s.local_root):
         return [], ["ingest source is the local disk itself"]
     ledger = ctx.state.load_ingested()
-    jobs = [(src_root / "UNSORTED" / kind, s.unsorted / kind, f"UNSORTED/{kind}") for kind in
+    jobs = [(src_unsorted / s.folder(kind), s.source_dir(kind), f"UNSORTED/{kind}") for kind in
             ("DOWNLOADS", "MUSIC", "MOVIES", "TV", "PHOTOS", "VIDEO", "CAMERA")]
-    jobs.append((src_root / "CAMERA", s.camera, "CAMERA"))
+    jobs.append((src_camera, s.camera, "CAMERA"))
     tasks = []
     from .model import Task
     for src_dir, dst_dir, label in jobs:

@@ -4,7 +4,7 @@ digiKam records the rotation of a video as an XMP tag inside the file (XMP-tiff:
 only the rotation in the track header.  This module finds archive videos where the two differ and writes the
 track rotation with exiftool.  Only the header changes: the audio / video streams are compared bit for bit before
 the original is replaced, the file keeps its name and modification time, and (keep_originals) the untouched
-original is first copied to <local_root>/BACKUPS/video-rotation-originals/.
+original is first copied to <local_root>/BACKUPS/video-rotation-originals/ ([rotation] backup_folder).
 """
 from __future__ import annotations
 

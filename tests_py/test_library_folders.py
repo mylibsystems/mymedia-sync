@@ -1,5 +1,6 @@
-"""The two library folders are settings ([paths] desktop_folder / portable_folder), and may sit deeper than one level
-(library/desktop, library/portable). The old names stay the default."""
+"""Every folder name is a setting: the two libraries ([paths] desktop_folder / portable_folder, which may sit deeper
+than one level: library/desktop) and every folder known by a fixed word ([folders]: unsorted, camera, music ...).
+The old upper-case names stay the default."""
 import os
 import subprocess
 import sys
@@ -39,6 +40,47 @@ class Names(unittest.TestCase):
         self.assertEqual(env["DESKTOP_PHOTOS_ROOT"], str(self.t / "router/library/desktop/PHOTOS"))
         self.assertEqual(env["PORTABLE_PHOTOS_ROOT"], str(self.t / "router/library/portable/PHOTOS"))
 
+    def test_folder_words_have_names_on_disk(self):
+        low = "[folders]\n" + "".join(f'{k} = "{k}"\n' for k in config.DEFAULTS["folders"])
+        s = config.load(write_settings(self.t, 'desktop_folder = "library/desktop"\n' + low))
+        self.assertEqual(s.unsorted, self.t / "local/unsorted")
+        self.assertEqual(s.camera, self.t / "local/camera")
+        self.assertEqual(s.source_dir("CAMERA"), self.t / "local/unsorted/camera")
+        self.assertEqual(s.source_dir("DOWNLOADS"), self.t / "local/unsorted/downloads")
+        self.assertEqual(s.desktop("TV"), self.t / "router/library/desktop/tv")
+        self.assertEqual(s.portable("PHOTOS"), self.t / "router/LIBRARY.PORTABLE/photos")
+        env = s.engine_env()
+        self.assertEqual(env["FOLDER_TV"], "tv")
+        self.assertEqual(env["MUSIC_SOURCE"], str(self.t / "local/unsorted/music"))
+        self.assertEqual(env["DESKTOP_CAMERA_ROOT"], str(self.t / "local/camera"))
+
+    def test_the_default_folder_words_are_upper_case(self):
+        s = config.load(write_settings(self.t))
+        self.assertEqual((s.unsorted, s.camera), (self.t / "local/UNSORTED", self.t / "local/CAMERA"))
+        self.assertEqual(s.source_dir("MUSIC"), self.t / "local/UNSORTED/MUSIC")
+        self.assertEqual(s.engine_env()["FOLDER_PHOTOS"], "PHOTOS")
+        self.assertEqual(s.rotation_backup_folder, "BACKUPS/video-rotation-originals")
+
+    def test_two_folder_words_with_one_name_are_refused(self):
+        s = config.load(write_settings(self.t, '[folders]\nmusic = "media"\nmovies = "Media"\n'))
+        self.assertTrue(any("[folders]" in p for p in config.validate(s)))
+
+    def test_the_workers_know_a_library_folder_by_its_name(self):
+        """orginize.sh treats a file by the library folder it goes to (TV, MUSIC, PHOTOS): by the configured name, as
+        a whole folder name."""
+        script = ('source ./config.sh >/dev/null 2>&1; for MEDIA_ROOT in "$@"; do '
+                  'if [[ "${MEDIA_ROOT}/" == *"/${FOLDER_TV}/"* ]]; then printf "tv "; '
+                  'elif [[ "${MEDIA_ROOT}/" == *"/${FOLDER_MUSIC}/"* ]]; then printf "music "; '
+                  'elif [[ "${MEDIA_ROOT}/" == *"/${FOLDER_PHOTOS}/"* ]]; then printf "photos "; else printf "other "; fi; done')
+        env = dict(os.environ, MEDIA_PATH="/r", MEDIASYNC_DIRS_READY="1", FOLDER_TV="tv", FOLDER_MUSIC="music",
+                   FOLDER_PHOTOS="photos")
+        roots = ["/r/library/desktop/tv", "/r/library/portable/music", "/r/library/desktop/photos", "/r/tvshows/movies"]
+        out = subprocess.run(["bash", "-c", script, "x", *roots], cwd=REPO, env=env, capture_output=True, text=True).stdout
+        self.assertEqual(out.split(), ["tv", "music", "photos", "other"])
+        for line in ('if [[ "${MEDIA_ROOT}/" == *"/${FOLDER_TV}/"* ]]; then', 'if [[ "${MEDIA_ROOT}/" == *"/${FOLDER_MUSIC}/"* ]]; then',
+                     'if [[ "${MEDIA_ROOT}/" == *"/${FOLDER_PHOTOS}/"* ]]; then'):
+            self.assertIn(line, (REPO / "orginize.sh").read_text())
+
     def test_an_empty_name_falls_back_to_the_default(self):
         s = config.load(write_settings(self.t, 'desktop_folder = ""\nportable_folder = "/"\n'))
         self.assertEqual((s.desktop_folder, s.portable_folder), ("LIBRARY.DESKTOP", "LIBRARY.PORTABLE"))
@@ -48,7 +90,8 @@ class Names(unittest.TestCase):
         script = ('source ./config.sh >/dev/null 2>&1; d="$MEDIA_PATH/$LIBRARY_DESKTOP_NAME/MOVIES/A (2001)"; '
                   'printf "%s|%s|%s" "${d/$LIBRARY_DESKTOP_NAME/$LIBRARY_PORTABLE_NAME}" "$DESKTOP_TV_ROOT" "$PORTABLE_MUSIC_ROOT"')
         for desk, port in (("library/desktop", "library/portable"), ("LIBRARY.DESKTOP", "LIBRARY.PORTABLE")):
-            env = dict(os.environ, MEDIA_PATH="/r", LIBRARY_DESKTOP_NAME=desk, LIBRARY_PORTABLE_NAME=port)
+            env = dict(os.environ, MEDIA_PATH="/r", LIBRARY_DESKTOP_NAME=desk, LIBRARY_PORTABLE_NAME=port,
+                       MEDIASYNC_DIRS_READY="1")
             for k in list(env):
                 if k.endswith("_ROOT"):
                     del env[k]
@@ -82,7 +125,8 @@ class StateFollowsTheFolders(unittest.TestCase):
         db.execute("INSERT INTO durations VALUES(?,?,?,?)", (f"{r}/LIBRARY.PORTABLE/MOVIES/m.m4v", 3, 4, 61.5))
         db.commit()
         db.close()
-        self.args = [f"{r}/LIBRARY.DESKTOP", f"{r}/LIBRARY.PORTABLE", "--settings", str(self.sf)]
+        self.args = [f"{r}/LIBRARY.DESKTOP={r}/library/desktop", f"{r}/LIBRARY.PORTABLE={r}/library/portable",
+                     "--settings", str(self.sf)]
 
     def rows(self, table="verified"):
         import sqlite3
@@ -121,28 +165,40 @@ class StateFollowsTheFolders(unittest.TestCase):
 @unittest.skipUnless(all(subprocess.run(["which", t], capture_output=True).returncode == 0 for t in TOOLS),
                      "media tools not installed")
 class WholeRunIntoNamedFolders(unittest.TestCase):
-    def test_a_run_builds_both_libraries_in_the_named_folders_only(self):
+    def test_a_run_with_every_folder_renamed_uses_only_the_named_folders(self):
         t = Path(tempfile.mkdtemp(prefix="mediasync_named_"))
         subprocess.run([str(REPO / "tests_py/make_fixture.sh"), str(t)], check=True, capture_output=True)
         router = t / "router"
         (router / "library").mkdir()
         (router / "LIBRARY.DESKTOP").rename(router / "library/desktop")
         (router / "LIBRARY.PORTABLE").rename(router / "library/portable")
+        for top in (router / "library/desktop", router / "library/portable", router / "UNSORTED", router):
+            for sub in list(top.iterdir()):                      # every folder known by a fixed word, lower-case
+                if sub.is_dir() and sub.name.isupper():
+                    sub.rename(sub.with_name(sub.name.lower()))
         sf = t / "settings.toml"
+        low = "[folders]\n" + "".join(f'{k} = "{k}"\n' for k in config.DEFAULTS["folders"])
         sf.write_text(sf.read_text().replace(
-            "[ingest]", 'desktop_folder = "library/desktop"\nportable_folder = "library/portable"\n[ingest]', 1))
+            "[ingest]", 'desktop_folder = "library/desktop"\nportable_folder = "library/portable"\n[ingest]', 1)
+            + '[imports]\nfolder = "imports"\n' + low)
         r = subprocess.run([sys.executable, "-m", "mediasync", "--plain"], cwd=REPO,
                            env=dict(os.environ, MEDIASYNC_SETTINGS=str(sf)), capture_output=True, text=True, timeout=900)
         self.assertIn("EVERYTHING CONFIRMED COMPLETE", r.stdout, r.stdout[-1500:])
         d, p = router / "library/desktop", router / "library/portable"
-        for rel in ("PHOTOS/2026-10-20/IMG_6337.jpg", "PHOTOS/2026-10-20/IMG_6337.m4v", "PHOTOS/2026-10-22/V_new.m4v",
-                    "PHOTOS/2025-07-04/P_1.jpg", "MUSIC/Artist/2020 - Album/01.01 - Song One.flac"):
+        for rel in ("photos/2026-10-20/IMG_6337.jpg", "photos/2026-10-20/IMG_6337.m4v", "photos/2026-10-22/V_new.m4v",
+                    "photos/2025-07-04/P_1.jpg", "music/Artist/2020 - Album/01.01 - Song One.flac"):
             self.assertTrue((d / rel).is_file(), f"desktop missing {rel}")
-        for rel in ("PHOTOS/2026-10-20/IMG_6337.jpg", "PHOTOS/2026-10-20/IMG_6337.m4v", "PHOTOS/2026-10-22/V_new.m4v",
-                    "MUSIC/Artist/2020 - Album/01.01 - Song One.m4a"):
+        for rel in ("photos/2026-10-20/IMG_6337.jpg", "photos/2026-10-20/IMG_6337.m4v", "photos/2026-10-22/V_new.m4v",
+                    "music/Artist/2020 - Album/01.01 - Song One.m4a"):
             self.assertTrue((p / rel).is_file(), f"portable missing {rel}")
-        self.assertFalse((router / "LIBRARY.DESKTOP").exists())
-        self.assertFalse((router / "LIBRARY.PORTABLE").exists())
+        local = t / "local"
+        self.assertTrue((local / "camera/2026/10/22/NEW_1.jpg").is_file())           # archived under the named folders
+        self.assertTrue(any((local / "imports").rglob("NEW_1.jpg")))
+        self.assertEqual([q.name for q in (local / "unsorted").rglob("*") if q.is_file()], [])
+        upper = [str(q.relative_to(t)) for top in (router, router / "library/desktop", router / "library/portable",
+                                                   local, local / "unsorted")
+                 for q in top.iterdir() if q.is_dir() and q.name.isupper()]
+        self.assertEqual(upper, [])                                                  # no upper-case folder came back
         self.assertFalse(list(router.rglob(".media-sync-staging-*")))
 
 

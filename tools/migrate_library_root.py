@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""One-time rewrite of the sync state after the library folders were moved or renamed on the router.
+"""One-time rewrite of the sync state after folders were moved or renamed by hand.
 
-The state remembers every library file it has verified by its full path. When the folders move (16 Dec 2026:
-<router>/LIBRARY.DESKTOP -> <router>/library/desktop, <router>/LIBRARY.PORTABLE -> <router>/library/portable) the
-files themselves are untouched (same size, same modification time), so only the path prefix is rewritten and the
-next run verifies nothing again and rebuilds nothing. The folders are moved by hand (one `mv` each on the router);
-this tool never touches a media file.
+The state remembers every file it has verified by its full path. When a folder moves or is renamed (16 Dec 2026:
+<router>/LIBRARY.DESKTOP -> <router>/library/desktop, then MUSIC -> music and so on, CAMERA -> camera on the local
+disk) the files themselves are untouched (same size, same modification time), so only the path prefix is rewritten
+and the next run verifies nothing again and rebuilds nothing. The folders are moved by hand; this tool never touches
+a media file.
 
-    python3 tools/migrate_library_root.py OLD_DESKTOP OLD_PORTABLE            # plan only: counts, nothing touched
-    python3 tools/migrate_library_root.py OLD_DESKTOP OLD_PORTABLE --apply    # rewrite the state
+    python3 tools/migrate_library_root.py OLD=NEW [OLD=NEW ...]            # plan only: counts, nothing touched
+    python3 tools/migrate_library_root.py OLD=NEW [OLD=NEW ...] --apply    # rewrite the state
 
-OLD_DESKTOP and OLD_PORTABLE are the full old folders (/mnt/router-smb/LIBRARY.DESKTOP); the new ones are read
-from settings.toml ([paths] router_root, desktop_folder, portable_folder), so set those first. With --apply the
-state file is copied to state.db.before-library-root first. Safe to run again: nothing is left to rewrite.
+OLD and NEW are full folders (/mnt/router-smb/LIBRARY.DESKTOP=/mnt/router-smb/library/desktop). Only whole folder
+names match: OLD never matches a longer name that starts the same. With --apply every NEW folder must be there, and
+the state file is copied to state.db.before-library-root first (once). Set the new names in settings.toml as well.
+Safe to run again: nothing is left to rewrite.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mediasync import config  # noqa: E402
 
-TABLES = ("verified", "durations", "dates", "rotation")      # every table keyed by a full path
+TABLES = ("verified", "durations", "dates", "rotation")      # every table keyed by a path
 
 
 def rewrite(db: sqlite3.Connection, pairs, apply: bool) -> dict:
@@ -51,20 +52,23 @@ def rewrite(db: sqlite3.Connection, pairs, apply: bool) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("old_desktop")
-    ap.add_argument("old_portable")
+    ap.add_argument("pairs", nargs="+", metavar="OLD=NEW")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--settings", default=None)
     a = ap.parse_args(argv)
-    s = config.load(a.settings)
-    pairs = [(a.old_desktop, str(s.desktop_root)), (a.old_portable, str(s.portable_root))]
-    for old, new in pairs:
-        if old.rstrip("/") == new.rstrip("/"):
-            print(f"nothing to do: {old} is the folder in settings.toml")
-            return 0
-        if a.apply and not Path(new).is_dir():
-            print(f"the new folder is not there: {new} (is the share mounted, were the folders moved?)")
+    pairs = []
+    for item in a.pairs:
+        old, sep, new = item.partition("=")
+        if not sep or not old.strip("/") or not new.strip("/"):
+            print(f"not OLD=NEW: {item}")
             return 1
+        if old.rstrip("/") == new.rstrip("/"):
+            continue
+        if a.apply and not Path(new).is_dir():
+            print(f"the new folder is not there: {new} (is the disk mounted, was the folder moved?)")
+            return 1
+        pairs.append((old, new))
+    s = config.load(a.settings)
     state = s.logs / "state.db"
     if not state.is_file():
         print(f"no state at {state}: nothing to rewrite")
@@ -81,10 +85,8 @@ def main(argv=None) -> int:
     finally:
         db.close()
     for old, new in pairs:
-        print(f"{old}  ->  {new}")
-        for (table, o), rows in counts.items():
-            if o == old.rstrip("/") + "/":
-                print(f"    {table:10s} {rows} paths")
+        found = {t: rows for (t, o), rows in counts.items() if o == old.rstrip("/") + "/" and rows}
+        print(f"{old}  ->  {new}: " + (", ".join(f"{t} {rows}" for t, rows in found.items()) or "no paths"))
     print("state rewritten" if a.apply else "plan only; --apply rewrites the state")
     return 0
 

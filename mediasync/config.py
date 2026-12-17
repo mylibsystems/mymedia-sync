@@ -25,10 +25,15 @@ DEFAULTS = {
     "run": {"workers": 0, "video_workers": 2, "retry": 1, "deep_verify": False},
     "safety": {"allow_router_inputs": False, "min_free_gb": 2, "atomic_publish": True, "source_delete_check": "full"},
     "repair": {"enabled": True, "music_sources": []},
-    "rotation": {"apply": True, "keep_originals": True, "refresh_thumbnails": True},
+    "rotation": {"apply": True, "keep_originals": True, "refresh_thumbnails": True,
+                 "backup_folder": "BACKUPS/video-rotation-originals"},
     "dates": {"video_local_time": True, "archive_folder_for_undated": True, "name_before_file_date": True},
     "layout": {"library_photos": "day", "camera": "date"},
     "imports": {"enabled": True, "folder": "IMPORTS"},
+    # The name on disk of every folder the app knows by a fixed word: the inbox, the camera archive, the inbox's
+    # subfolders and the library's (music, movies, tv, photos have the same name in both).
+    "folders": {"unsorted": "UNSORTED", "camera": "CAMERA", "downloads": "DOWNLOADS", "music": "MUSIC",
+                "movies": "MOVIES", "tv": "TV", "photos": "PHOTOS", "video": "VIDEO"},
     "video": {"audio_langs": "eng ukr rus", "tv_overrides": "tv-overrides.conf", "meta_backfill": True},
 }
 
@@ -102,10 +107,16 @@ class Settings:
     repair_music_sources: tuple = ()
     desktop_folder: str = "LIBRARY.DESKTOP"     # under router_root; may hold a slash ("library/desktop")
     portable_folder: str = "LIBRARY.PORTABLE"
+    folders: dict = field(default_factory=dict)   # "MUSIC" -> its name on disk; a missing word is its own name
+    rotation_backup_folder: str = "BACKUPS/video-rotation-originals"   # under local_root
     repo: Path = REPO
     settings_file: Path | None = None
 
     # ---- derived layout -------------------------------------------------
+    def folder(self, kind: str) -> str:
+        """The name on disk of the folder the app calls UNSORTED, CAMERA, MUSIC ... ([folders] in settings.toml)."""
+        return self.folders.get(kind, kind)
+
     @property
     def inputs_on_router(self) -> bool:
         return self.local_root is None
@@ -116,11 +127,11 @@ class Settings:
 
     @property
     def unsorted(self) -> Path:
-        return self.inputs_root / "UNSORTED"
+        return self.inputs_root / self.folder("UNSORTED")
 
     @property
     def camera(self) -> Path:
-        return self.inputs_root / "CAMERA"
+        return self.inputs_root / self.folder("CAMERA")
 
     @property
     def imports(self) -> Path | None:
@@ -155,13 +166,13 @@ class Settings:
         return self.router_root / self.portable_folder
 
     def source_dir(self, kind: str) -> Path:
-        return self.unsorted / kind
+        return self.unsorted / self.folder(kind)
 
     def desktop(self, kind: str) -> Path:
-        return self.desktop_root / kind
+        return self.desktop_root / self.folder(kind)
 
     def portable(self, kind: str) -> Path:
-        return self.portable_root / kind
+        return self.portable_root / self.folder(kind)
 
     @property
     def min_free_bytes(self) -> int:
@@ -180,6 +191,8 @@ class Settings:
             "LIBRARY_DESKTOP_NAME": self.desktop_folder,
             "LIBRARY_PORTABLE_NAME": self.portable_folder,
             "UNSORTED_ROOT": str(self.unsorted),
+            **{f"FOLDER_{k}": self.folder(k) for k in ("UNSORTED",) + SOURCE_TYPES},
+            **{f"{k}_SOURCE": str(self.source_dir(k)) for k in SOURCE_TYPES},
             "DESKTOP_MUSIC_ROOT": str(self.desktop("MUSIC")),
             "DESKTOP_MOVIES_ROOT": str(self.desktop("MOVIES")),
             "DESKTOP_TV_ROOT": str(self.desktop("TV")),
@@ -249,6 +262,8 @@ def load(path: str | os.PathLike | None = None) -> Settings:
         router_root=router,
         desktop_folder=_folder(p.get("desktop_folder"), "LIBRARY.DESKTOP"),
         portable_folder=_folder(p.get("portable_folder"), "LIBRARY.PORTABLE"),
+        folders={k.upper(): _folder(cfg.get("folders", {}).get(k), k.upper()) for k in DEFAULTS["folders"]},
+        rotation_backup_folder=_folder(rot.get("backup_folder"), "BACKUPS/video-rotation-originals"),
         ingest_enabled=bool(ing.get("enabled", True)),
         ingest_from=Path(from_root) if from_root else router,
         ingest_verify=bool(ing.get("verify", True)),
@@ -283,6 +298,9 @@ def load(path: str | os.PathLike | None = None) -> Settings:
 def validate(s: Settings) -> list[str]:
     """Return a list of blocking problems (empty list = good to run)."""
     problems: list[str] = []
+    names = [s.folder(k) for k in SOURCE_TYPES]
+    if len(set(n.lower() for n in names)) != len(names) or any("/" in n for n in names + [s.folder("UNSORTED")]):
+        problems.append(f"[folders] every name must be one folder name, and no two alike: {sorted(names)}")
     d, q = s.desktop_folder, s.portable_folder
     if d == q or d.startswith(q + "/") or q.startswith(d + "/"):
         problems.append(f"[paths] desktop_folder and portable_folder must be two separate folders: {d!r}, {q!r}")

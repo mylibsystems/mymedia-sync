@@ -20,6 +20,21 @@ router_root = "/mnt/router-smb"
 desktop_folder  = "library/desktop"
 portable_folder = "library/portable"
 
+[folders]
+# The name on disk of every folder the app knows by a fixed word: the inbox and the camera archive on the local
+# disk, the inbox's subfolders, and the library's (music, movies, tv, photos are named alike in the inbox and in
+# both libraries). Lower-case since 16 Dec 2026; a line left out keeps the old upper-case name (UNSORTED, CAMERA,
+# MUSIC ...). Wherever this file or the documentation says UNSORTED, CAMERA, MUSIC, PHOTOS ..., it means these.
+# After renaming folders on disk: tools/migrate_library_root.py OLD=NEW ... --apply (the state follows them).
+unsorted  = "unsorted"
+camera    = "camera"
+downloads = "downloads"
+music     = "music"
+movies    = "movies"
+tv        = "tv"
+photos    = "photos"
+video     = "video"
+
 [ingest]
 # Copy CAMERA and UNSORTED from the router to the local disk (copy only, checksums logged).
 enabled = true
@@ -67,8 +82,9 @@ name_before_file_date = true
 # audio / video streams are compared bit for bit first; name and modification time stay. Its library copies are
 # removed and rebuilt in the same run.
 apply = true
-# The untouched original is first copied to <local_root>/BACKUPS/video-rotation-originals/.
+# The untouched original is first copied to <local_root>/<backup_folder>/.
 keep_originals = true
+backup_folder  = "backups/video-rotation-originals"
 # Remove the file manager's cached thumbnail of a rotated video so a fresh one is drawn.
 refresh_thumbnails = true
 
@@ -95,7 +111,7 @@ camera = "model"
 # the day the run started (2026-12-30). A name already taken there by a different file gets _1, _2 ...
 # Write-only: the sync never reads, changes or deletes anything in it; CAMERA is always filled from UNSORTED.
 enabled = true
-folder  = "IMPORTS"
+folder  = "imports"
 
 [video]
 # Audio languages kept in every movie / TV output, desktop and portable (ISO 639-2 codes, in this order of

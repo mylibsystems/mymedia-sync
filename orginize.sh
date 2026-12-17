@@ -1154,7 +1154,7 @@ orginizeByVideoMeta() {
     # of whether the filename contains an S##E## marker (e.g. "1-01 Title.mp4").
     # FOLDER_LABEL is the show directory name passed in from import.sh, so it
     # is a reliable show-name seed even when the filename carries no SxxExx tag.
-    if [[ "${MEDIA_ROOT}" == *"/TV"* ]]; then
+    if [[ "${MEDIA_ROOT}/" == *"/${FOLDER_TV}/"* ]]; then
         VIDEO_TYPE="tv"
         [[ -z "${VIDEO_TVSHOW:-}" ]] && VIDEO_TVSHOW="${FOLDER_LABEL}"
     fi
@@ -1537,7 +1537,7 @@ case "$EXT_LOWER" in
         ;;
     jpg|jpeg|png|bmp|webp|heic|heif|avif|orf|rw2|cr2|nef|arw|dng|cr3|crw|raf|pef|ptx|srw|rwl|3fr|mrw|nrw|erf|kdc|dcr|x3f|iiq|gpr|fff|tiff|tif|psd|jpe|jfif)
         # Images inside a MUSIC root are cover art — skip them (embedded by audio pipeline)
-        if [[ "$MEDIA_ROOT" == *"MUSIC"* ]]; then
+        if [[ "${MEDIA_ROOT}/" == *"/${FOLDER_MUSIC}/"* ]]; then
             echo "[INFO] Skipping cover art in music source: $FILE_PATH" >&2
             exit 0
         fi
@@ -1548,7 +1548,7 @@ case "$EXT_LOWER" in
         assert_source_valid "$FILE_PATH" || exit 1
         # Files arriving via CAMERA_SOURCE land in a PHOTOS root — treat as camera footage
         # (date-based organizer, preserve GPS/EXIF, no TMDB lookup)
-        if [[ "$MEDIA_ROOT" == *"PHOTOS"* ]]; then
+        if [[ "${MEDIA_ROOT}/" == *"/${FOLDER_PHOTOS}/"* ]]; then
             orginizeByDate "$FILE_PATH"
         else
             orginizeByVideoMeta "$FILE_PATH"

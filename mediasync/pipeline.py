@@ -617,7 +617,7 @@ class Pipeline:
                 if self.stop.is_set():
                     break
                 st.message = f"Rotating {os.path.basename(rel)} ({want}°), as set in digiKam…"
-                backup = (s.local_root / rotation.BACKUP_DIR / rel) if (s.rotation_keep_originals and s.local_root) else None
+                backup = (s.local_root / s.rotation_backup_folder / rel) if (s.rotation_keep_originals and s.local_root) else None
                 try:
                     ok, detail = rotation.apply(ctx.guard, path, want, backup)
                 except (OSError, RuntimeError, ProtectedPathError) as e:

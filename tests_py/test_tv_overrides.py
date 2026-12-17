@@ -108,7 +108,8 @@ class VideoSettings(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("bash"), "bash not installed")
     def test_the_workers_take_the_exported_values(self):
-        env = dict(os.environ, DESKTOP_VIDEO_AUDIO_LANGS="eng ukr", PORTABLE_VIDEO_AUDIO_LANGS="eng", TV_OVERRIDES_FILE="")
+        env = dict(os.environ, DESKTOP_VIDEO_AUDIO_LANGS="eng ukr", PORTABLE_VIDEO_AUDIO_LANGS="eng", TV_OVERRIDES_FILE="",
+                   MEDIASYNC_DIRS_READY="1")       # without it config.sh makes its default folders on the real share
         r = subprocess.run(["bash", "-c", f'source "{REPO}/config.sh"; echo "$DESKTOP_VIDEO_AUDIO_LANGS|$PORTABLE_VIDEO_AUDIO_LANGS|[$TV_OVERRIDES_FILE]"'],
                            env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.stdout.strip(), "eng ukr|eng|[]")

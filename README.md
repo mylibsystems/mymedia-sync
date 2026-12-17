@@ -23,9 +23,14 @@ and releases the run lock.
 * **The two libraries are folders you name.** `[paths] router_root` is the router disk; `desktop_folder` and
   `portable_folder` are the two library folders in it (default `LIBRARY.DESKTOP` and `LIBRARY.PORTABLE`; a name may
   hold a slash, e.g. `library/desktop`). After moving or renaming them on the router, set the new names and run
-  `python3 tools/migrate_library_root.py <old desktop folder> <old portable folder> --apply` once: the state is
+  `python3 tools/migrate_library_root.py <old folder>=<new folder> ... --apply` once: the state is
   rewritten to the new paths, so nothing is verified again or rebuilt. The names `LIBRARY.DESKTOP` and
   `LIBRARY.PORTABLE` in this document stand for those two folders.
+* **Every folder name is a setting.** `[folders]` in `settings.toml` names the inbox, the camera archive, the inbox's
+  subfolders and the library's (`unsorted`, `camera`, `downloads`, `music`, `movies`, `tv`, `photos`, `video`); the
+  defaults are the upper-case names used throughout this document (`UNSORTED`, `CAMERA`, `MUSIC` ...). `[imports]
+  folder` and `[rotation] backup_folder` name the two other folders the app writes on the local disk. After renaming
+  folders on disk run `python3 tools/migrate_library_root.py OLD=NEW [OLD=NEW ...] --apply` once.
 * **Inputs are local.** `CAMERA` and `UNSORTED` live on a fast local disk (`[paths] local_root`);
   logs and staging are there too. Ingest copies them from the router (copy only, checksums logged).
   Nothing on the router is moved or deleted, except the library outputs the app rebuilds.

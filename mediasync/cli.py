@@ -17,13 +17,14 @@ from .state import State
 
 
 def build_guard(s: config.Settings) -> Guard:
-    protected = [s.router_root / "CAMERA", s.ingest_from / "CAMERA"]
+    cam, uns = s.folder("CAMERA"), s.folder("UNSORTED")
+    protected = [s.router_root / cam, s.ingest_from / cam]
     readonly = []
     if s.local_root is not None:
-        readonly = [s.ingest_from / "UNSORTED", s.ingest_from / "CAMERA", s.router_root / "UNSORTED", s.router_root / "CAMERA"]
+        readonly = [s.ingest_from / uns, s.ingest_from / cam, s.router_root / uns, s.router_root / cam]
     delete_roots = [s.desktop_root, s.portable_root, s.staging]
     return Guard(camera=s.camera, unsorted=s.unsorted, protected=protected, readonly=readonly,
-                 delete_roots=delete_roots)
+                 delete_roots=delete_roots, types=[s.folder(k) for k in config.SOURCE_TYPES])
 
 
 def install_stop_signals(status, request_stop) -> None:
