@@ -16,7 +16,7 @@ trap cleanup_staging_dirs EXIT
 trap 'exit 143' TERM INT
 
 FILE_PATH="$1"
-FOLDER_LABEL="${2:-misc}"
+FOLDER_LABEL="${2-misc}"   # an empty label (a music file outside any folder) stays empty: its tags decide
 MEDIA_ROOT="$3"    # library root, e.g. /Volumes/WD-ELEMENTS/LIBRARY.DESKTOP/MUSIC
 SOURCE_ROOT="${4:-}"   # artist folder (import source root) for layout resolution
 
@@ -287,7 +287,7 @@ source_is_removable() {
         "${DESKTOP_MUSIC_ROOT:-}" "${DESKTOP_MOVIES_ROOT:-}" "${DESKTOP_TV_ROOT:-}" \
         "${DESKTOP_PHOTOS_ROOT:-}" "${DESKTOP_CAMERA_ROOT:-}" "${PORTABLE_MUSIC_ROOT:-}" \
         "${PORTABLE_MOVIES_ROOT:-}" "${PORTABLE_TV_ROOT:-}" "${PORTABLE_PHOTOS_ROOT:-}" \
-        "${MEDIA_PATH:-}/LIBRARY.DESKTOP" "${MEDIA_PATH:-}/LIBRARY.PORTABLE"; do
+        "${MEDIA_PATH:-}/${LIBRARY_DESKTOP_NAME}" "${MEDIA_PATH:-}/${LIBRARY_PORTABLE_NAME}"; do
         [[ -n "$root" ]] || continue
         rroot="$(realpath -- "$root" 2>/dev/null)" || continue
         [[ "$real" == "$rroot" || "$real" == "$rroot"/* ]] && return 1
@@ -585,8 +585,8 @@ orginizeByDate() {
     # Derive desktop and portable roots from MEDIA_ROOT convention
     # MEDIA_ROOT may be the desktop root; portable root is the sibling
     local desktop_root portable_root
-    desktop_root="${MEDIA_ROOT/LIBRARY.PORTABLE/LIBRARY.DESKTOP}"
-    portable_root="${MEDIA_ROOT/LIBRARY.DESKTOP/LIBRARY.PORTABLE}"
+    desktop_root="${MEDIA_ROOT/$LIBRARY_PORTABLE_NAME/$LIBRARY_DESKTOP_NAME}"
+    portable_root="${MEDIA_ROOT/$LIBRARY_DESKTOP_NAME/$LIBRARY_PORTABLE_NAME}"
 
     local desktop_dir="${desktop_root}/${desktop_rel_dir}"
     local portable_dir="${portable_root}/${portable_rel_dir}"
@@ -864,8 +864,8 @@ orginizeByTags() {
             local _p_track_name="${_p_disc}.${_p_track} - ${_p_title}"
 
             local _p_desktop_root _p_portable_root
-            _p_desktop_root="${MEDIA_ROOT/LIBRARY.PORTABLE/LIBRARY.DESKTOP}"
-            _p_portable_root="${MEDIA_ROOT/LIBRARY.DESKTOP/LIBRARY.PORTABLE}"
+            _p_desktop_root="${MEDIA_ROOT/$LIBRARY_PORTABLE_NAME/$LIBRARY_DESKTOP_NAME}"
+            _p_portable_root="${MEDIA_ROOT/$LIBRARY_DESKTOP_NAME/$LIBRARY_PORTABLE_NAME}"
             if [[ ! -e "${_p_desktop_root}/${_p_album_folder}/${_p_track_name}.flac" ]]; then
                 local _p_canon
                 _p_canon="$(canonical_path_ci "$_p_desktop_root" "${_p_album_folder}/${_p_track_name}.flac")"
@@ -1037,8 +1037,8 @@ orginizeByTags() {
 
     # Derive roots
     local desktop_root portable_root
-    desktop_root="${MEDIA_ROOT/LIBRARY.PORTABLE/LIBRARY.DESKTOP}"
-    portable_root="${MEDIA_ROOT/LIBRARY.DESKTOP/LIBRARY.PORTABLE}"
+    desktop_root="${MEDIA_ROOT/$LIBRARY_PORTABLE_NAME/$LIBRARY_DESKTOP_NAME}"
+    portable_root="${MEDIA_ROOT/$LIBRARY_DESKTOP_NAME/$LIBRARY_PORTABLE_NAME}"
 
     if [[ ! -e "${desktop_root}/${album_folder}/${track_name}.flac" ]]; then
         local _canon
@@ -1228,6 +1228,24 @@ orginizeByVideoMeta() {
             episode="${BASH_REMATCH[1]}"
         fi
 
+        # Curated overrides (tv-overrides.conf): the show a source folder belongs to (name + TMDB id) and, per
+        # episode, its number and title where the source is numbered differently from the database.
+        local _tv_ovr_id="" _tv_ovr_title="" _tv_ovr_year="" _tv_ovr_key="" _tv_ovr_poster=""
+        if tv_override_show "${VIDEO_TVSHOW:-}" "${FOLDER_LABEL:-}"; then
+            VIDEO_TVSHOW="$TV_OVR_SHOW"
+            _tv_ovr_id="$TV_OVR_TMDB_ID"
+            _tv_ovr_poster="$TV_OVR_POSTER"
+        fi
+        if [[ -n "$season" && -n "$episode" ]]; then
+            _tv_ovr_key="S$(pad2 "$season")E$(pad2 "$episode")"
+        fi
+        if tv_override_episode "${VIDEO_TVSHOW:-}" "$_tv_ovr_key" "$base_name"; then
+            season="$TV_OVR_SEASON"
+            episode="$TV_OVR_EPISODE"
+            _tv_ovr_title="$TV_OVR_TITLE"
+            _tv_ovr_year="$TV_OVR_YEAR"
+        fi
+
         if [[ -n "$season" && -n "$episode" ]]; then
             # Extract episode title from source filename (text after SxxExx, before quality markers).
             # Used as fallback when TMDB returns nothing.
@@ -1260,6 +1278,10 @@ orginizeByVideoMeta() {
 
             # Clear source-file tags so TMDB is authoritative for episode title/year/desc
             VIDEO_TITLE="" VIDEO_YEAR="" VIDEO_DESC=""
+            if [[ -n "$_tv_ovr_title" ]]; then
+                VIDEO_TITLE="$_tv_ovr_title"
+                VIDEO_YEAR="$_tv_ovr_year"
+            fi
             # Probe source file duration (seconds) for duration-confirmed title matching.
             local _src_dur_secs=0
             if command -v ffprobe &>/dev/null; then
@@ -1270,7 +1292,9 @@ orginizeByVideoMeta() {
             fi
             # For N-NN files with English title in (parens): search TMDB by title to get
             # the correct episode number (Russian releases often use different ordering).
-            if [[ "$ep_title_from_paren" == "1" ]] && \
+            if [[ -n "$_tv_ovr_id" ]]; then
+                fetch_video_meta_tv_by_id "$_tv_ovr_id" "$((10#$season))" "$((10#$episode))"
+            elif [[ "$ep_title_from_paren" == "1" ]] && \
                fetch_video_meta_tv_by_title "${VIDEO_TVSHOW}" "$((10#$season))" "$ep_title_hint" "$_src_dur_secs"; then
                 # TMDB matched by title — use TMDB only for description/poster/genre.
                 # Season and episode number come from the filename: it is the true
@@ -1281,6 +1305,14 @@ orginizeByVideoMeta() {
                 fetch_video_meta_tv "${VIDEO_TVSHOW}" "$((10#$season))" "$((10#$episode))"
             fi
 
+            # A title from the overrides: the database's text for that number belongs to another episode
+            if [[ -n "$_tv_ovr_title" ]]; then
+                VIDEO_DESC=""
+            fi
+            # A poster chosen in the overrides replaces the database's first one
+            if [[ -n "$_tv_ovr_poster" ]]; then
+                VIDEO_POSTER_URL="$_tv_ovr_poster"
+            fi
             # Fall back to filename-extracted title when TMDB returns nothing
             [[ -z "${VIDEO_TITLE:-}" ]] && VIDEO_TITLE="${ep_title_hint}"
 
@@ -1333,10 +1365,18 @@ orginizeByVideoMeta() {
         portable_rel="${folder_name}/${file_base}${port_suffix}"
     fi
 
+    # ORGANIZE_PLAN_ONLY=1: print what this file would become and stop before anything is written.
+    if [[ "${ORGANIZE_PLAN_ONLY:-0}" == "1" ]]; then
+        printf '[PLAN]\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$file" "${desktop_rel}.m4v" "${portable_rel}.m4v" \
+            "${VIDEO_TVSHOW:-}" "${VIDEO_SEASON:-}" "${VIDEO_EPISODE:-}" "${VIDEO_TITLE:-}" "${VIDEO_YEAR:-}" \
+            "${VIDEO_GENRE:-}" "${VIDEO_POSTER_URL:-}"
+        return 0
+    fi
+
     # Derive roots
     local desktop_root portable_root
-    desktop_root="${MEDIA_ROOT/LIBRARY.PORTABLE/LIBRARY.DESKTOP}"
-    portable_root="${MEDIA_ROOT/LIBRARY.DESKTOP/LIBRARY.PORTABLE}"
+    desktop_root="${MEDIA_ROOT/$LIBRARY_PORTABLE_NAME/$LIBRARY_DESKTOP_NAME}"
+    portable_root="${MEDIA_ROOT/$LIBRARY_DESKTOP_NAME/$LIBRARY_PORTABLE_NAME}"
 
     local desktop_dir portable_dir
     desktop_dir="${desktop_root}/$(dirname "$desktop_rel")"
@@ -1402,6 +1442,13 @@ orginizeByVideoMeta() {
                 #     echo "[INFO] Removed stale portable: $(basename "$_stale_portable")" >&2
                 # fi
             fi
+            # A run that died between the build and the tagging left the file without its title and
+            # cover; the build is skipped from then on, so they are added here.
+            if [[ "${VIDEO_META_BACKFILL:-1}" == "1" && "$_check_desktop" == "$desktop_dest" ]] \
+               && video_meta_missing "$desktop_dest"; then
+                echo "[INFO] Library copy has no title: adding metadata and cover: ${desktop_out}.m4v" >&2
+                finish_video_meta
+            fi
             remove_source_checked "$file" "$_check_desktop" "$_check_portable"
             return 0
         fi
@@ -1435,65 +1482,7 @@ orginizeByVideoMeta() {
     fi
     [[ "$_vv_ok" == "0" ]] || return 1
 
-    # Fetch and embed poster/metadata
-    local poster_path="${desktop_dir}/poster.jpg"
-    if [[ ! -f "$poster_path" ]]; then
-        fetch_video_poster "$poster_path"
-    fi
-
-    # Fallback: extract cover art already embedded in the m4v (from a prior run)
-    # so the sidecar poster.jpg is always present even when TMDB fetch fails.
-    if [[ ! -f "$poster_path" ]] && [[ -f "$desktop_dest" ]]; then
-        local _nv
-        _nv=$(ffprobe -v error -select_streams v -show_entries stream=index \
-            -of csv=p=0 "$desktop_dest" 2>/dev/null | wc -l | tr -d ' ') || _nv=0
-        if (( ${_nv:-0} > 1 )); then
-            ffmpeg -nostdin -v error -i "$desktop_dest" -map 0:v:1 -vframes 1 \
-                "$poster_path" 2>/dev/null || true
-            [[ -f "$poster_path" ]] && \
-                echo "[INFO] Poster extracted from embedded cover art: $poster_path" >&2
-        fi
-    fi
-
-    # embed is non-fatal — a metadata failure must not abort the whole file
-    if [[ -f "$desktop_dest" ]]; then
-        embed_video_meta "$desktop_dest"  "$poster_path" "full" || \
-            echo "[WARN] Desktop metadata embed failed (non-fatal): $desktop_dest" >&2
-    fi
-    if [[ -f "$portable_dest" ]]; then
-        embed_video_meta "$portable_dest" "$poster_path" "portable" || \
-            echo "[WARN] Portable metadata embed failed (non-fatal): $portable_dest" >&2
-    fi
-
-    # Desktop sidecar: <video_base>.jpg (full resolution) — recognized by Infuse, Jellyfin, Kodi, etc.
-    local desktop_thumb="${desktop_dir}/${desktop_out}.jpg"
-    if [[ -f "$poster_path" && ! -f "$desktop_thumb" ]]; then
-        cp "$poster_path" "$desktop_thumb"
-    fi
-
-    # Portable poster.jpg — scaled to fit within the video frame size (PORTABLE_VIDEO_WIDTH×PORTABLE_VIDEO_HEIGHT).
-    # Same dimensions as the cover art embedded inside the M4V file.
-    local portable_poster="${portable_dir}/poster.jpg"
-    if [[ -f "$poster_path" && ! -f "$portable_poster" ]]; then
-        local _pw="${PORTABLE_VIDEO_WIDTH:-320}"
-        local _ph="${PORTABLE_VIDEO_HEIGHT:-240}"
-        "${FFMPEG_BIN:-ffmpeg}" -nostdin -y -v error -i "$poster_path" \
-            -vf "scale=${_pw}:${_ph}:force_original_aspect_ratio=decrease" \
-            -q:v 3 "$portable_poster" 2>/dev/null || cp "$poster_path" "$portable_poster"
-    fi
-
-    # Per-episode sidecar .jpg next to portable video — required for Walkman file browser thumbnails.
-    # Enabled by default (PORTABLE_VIDEO_SIDECAR_THUMB=1); set to 0 to disable.
-    if [[ "${PORTABLE_VIDEO_SIDECAR_THUMB:-1}" == "1" && -f "$poster_path" ]]; then
-        local portable_thumb="${portable_dir}/${portable_out}.jpg"
-        if [[ ! -f "$portable_thumb" ]]; then
-            local _tw="${PORTABLE_VIDEO_SIDECAR_THUMB_WIDTH:-240}"
-            local _th="${PORTABLE_VIDEO_SIDECAR_THUMB_HEIGHT:-320}"
-            "${FFMPEG_BIN:-ffmpeg}" -nostdin -y -v error -i "$poster_path" \
-                -vf "scale=${_tw}:${_th}:force_original_aspect_ratio=decrease" \
-                -q:v 3 "$portable_thumb" 2>/dev/null || true
-        fi
-    fi
+    finish_video_meta
 
     verify_outputs "$desktop_dest" "$portable_dest" || return 1
 
@@ -1516,8 +1505,8 @@ orginizeDefault() {
     local label="${FOLDER_LABEL:-misc}"
 
     local desktop_root portable_root
-    desktop_root="${MEDIA_ROOT/LIBRARY.PORTABLE/LIBRARY.DESKTOP}"
-    portable_root="${MEDIA_ROOT/LIBRARY.DESKTOP/LIBRARY.PORTABLE}"
+    desktop_root="${MEDIA_ROOT/$LIBRARY_PORTABLE_NAME/$LIBRARY_DESKTOP_NAME}"
+    portable_root="${MEDIA_ROOT/$LIBRARY_DESKTOP_NAME/$LIBRARY_PORTABLE_NAME}"
 
     local desktop_dir="${desktop_root}/${label}"
     local portable_dir="${portable_root}/${label}"

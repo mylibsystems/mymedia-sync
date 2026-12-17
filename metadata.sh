@@ -1323,6 +1323,83 @@ fetch_video_meta_tv() {
     fi
 }
 
+# ---------------------------------------------------------------------------
+# Curated TV overrides (TV_OVERRIDES_FILE, tv-overrides.conf)
+# ---------------------------------------------------------------------------
+# tv_override_show NAME...
+#   Looks each NAME up (whole field, case-insensitive) in the "show|" lines. On a hit sets TV_OVR_SHOW (the name
+#   the show is filed under), TV_OVR_TMDB_ID and TV_OVR_POSTER (a poster URL; both may be empty) and returns 0.
+tv_override_show() {
+    TV_OVR_SHOW="" TV_OVR_TMDB_ID="" TV_OVR_POSTER=""
+    local f="${TV_OVERRIDES_FILE:-}" want line _k _src
+    [[ -n "$f" && -f "$f" ]] || return 1
+    for want in "$@"; do
+        [[ -n "$want" ]] || continue
+        line="$(K="$want" awk -F'|' '$1=="show" && tolower($2)==tolower(ENVIRON["K"]) {print; exit}' "$f" 2>/dev/null)" || line=""
+        [[ -n "$line" ]] || continue
+        IFS='|' read -r _k _src TV_OVR_SHOW TV_OVR_TMDB_ID TV_OVR_POSTER <<< "$line"
+        TV_OVR_TMDB_ID="${TV_OVR_TMDB_ID//[!0-9]/}"
+        TV_OVR_POSTER="${TV_OVR_POSTER//[[:space:]]/}"
+        # a TMDB poster path ("/abc.jpg") or a full URL
+        [[ "$TV_OVR_POSTER" == /* ]] && TV_OVR_POSTER="https://image.tmdb.org/t/p/original${TV_OVR_POSTER}"
+        [[ -n "$TV_OVR_SHOW" ]] && return 0
+    done
+    return 1
+}
+
+# tv_override_episode SHOW KEY...
+#   KEY is "S01E02" (season and episode as read from the file name) or the source file name without its extension.
+#   On a hit sets TV_OVR_SEASON, TV_OVR_EPISODE, TV_OVR_TITLE and TV_OVR_YEAR (the last two may be empty) and returns 0.
+tv_override_episode() {
+    TV_OVR_SEASON="" TV_OVR_EPISODE="" TV_OVR_TITLE="" TV_OVR_YEAR=""
+    local f="${TV_OVERRIDES_FILE:-}" show="${1:-}" key line _k _show _key
+    shift || true
+    [[ -n "$f" && -f "$f" && -n "$show" ]] || return 1
+    for key in "$@"; do
+        [[ -n "$key" ]] || continue
+        line="$(S="$show" K="$key" awk -F'|' '$1=="episode" && tolower($2)==tolower(ENVIRON["S"]) && tolower($3)==tolower(ENVIRON["K"]) {print; exit}' "$f" 2>/dev/null)" || line=""
+        [[ -n "$line" ]] || continue
+        IFS='|' read -r _k _show _key TV_OVR_SEASON TV_OVR_EPISODE TV_OVR_TITLE TV_OVR_YEAR <<< "$line"
+        TV_OVR_SEASON="${TV_OVR_SEASON//[!0-9]/}"
+        TV_OVR_EPISODE="${TV_OVR_EPISODE//[!0-9]/}"
+        TV_OVR_YEAR="${TV_OVR_YEAR//[!0-9]/}"
+        [[ -n "$TV_OVR_SEASON" && -n "$TV_OVR_EPISODE" ]] && return 0
+    done
+    return 1
+}
+
+# fetch_video_meta_tv_by_id TMDB_ID SEASON EPISODE
+#   The show is named by its TMDB id (tv-overrides.conf), so nothing is searched by name. Poster and genre come
+#   from the show. The episode's title, year and description are asked for only while VIDEO_TITLE is empty: a
+#   title given by the overrides means the database numbers that episode differently, and its text would be
+#   another episode's.
+fetch_video_meta_tv_by_id() {
+    local tmdb_id="$1" season="${2:-1}" episode="${3:-1}"
+    VIDEO_SEASON="$season"
+    VIDEO_EPISODE="$episode"
+    [[ -z "${TMDB_API_KEY:-}" ]] && { echo "[WARN] TMDB_API_KEY not set; skipping TV lookup" >&2; return 0; }
+
+    local show
+    show=$(http_get "https://api.themoviedb.org/3/tv/${tmdb_id}?api_key=${TMDB_API_KEY}&language=en-US") || return 0
+    local show_poster show_genre
+    show_poster=$(echo "$show" | jq -r '.poster_path // empty' 2>/dev/null) || show_poster=""
+    show_genre=$(echo "$show"  | jq -r '.genres[0].name // empty' 2>/dev/null) || show_genre=""
+    [[ -z "${VIDEO_GENRE:-}" && -n "$show_genre" ]] && VIDEO_GENRE="$show_genre"
+    [[ -n "$show_poster" ]] && VIDEO_POSTER_URL="https://image.tmdb.org/t/p/original${show_poster}"
+
+    [[ -n "${VIDEO_TITLE:-}" ]] && return 0
+    local ep
+    ep=$(http_get "https://api.themoviedb.org/3/tv/${tmdb_id}/season/${season}/episode/${episode}?api_key=${TMDB_API_KEY}&language=en-US") || return 0
+    local ep_title ep_date ep_desc
+    ep_title=$(echo "$ep" | jq -r '.name // empty' 2>/dev/null) || ep_title=""
+    ep_date=$(echo "$ep"  | jq -r '.air_date // empty' 2>/dev/null) || ep_date=""
+    ep_desc=$(echo "$ep"  | jq -r '.overview // empty' 2>/dev/null) || ep_desc=""
+    [[ -n "$ep_title" ]] && VIDEO_TITLE="$ep_title"
+    [[ -z "${VIDEO_YEAR:-}" && -n "$ep_date" ]] && VIDEO_YEAR="${ep_date:0:4}"
+    [[ -z "${VIDEO_DESC:-}" && -n "$ep_desc" ]] && VIDEO_DESC="$ep_desc"
+    return 0
+}
+
 # _title_word_score "hint title" "episode title"
 # Returns 0-100: percentage of hint words (length >= 3) that appear in the episode title.
 # Words are whole-word matched after lowercasing and stripping punctuation.
@@ -1716,6 +1793,81 @@ fetch_video_poster() {
         rm -f "$dest_path"  # remove partial download if any
     fi
     return 0
+}
+
+# video_meta_missing FILE — true when a library video carries no title tag although one is known
+# (VIDEO_TITLE): the mark of a build whose tagging step never ran.
+video_meta_missing() {
+    local f="$1" t
+    [[ -n "${VIDEO_TITLE:-}" && -f "$f" ]] || return 1
+    command -v ffprobe &>/dev/null || return 1
+    t="$(ffprobe -v error -show_entries format_tags=title -of default=nw=1:nk=1 "$f" 2>/dev/null | head -1)" || return 1
+    [[ -z "$t" ]]
+}
+
+# finish_video_meta — poster, embedded tags and sidecar pictures for the two outputs of one video.
+# Reads the caller's desktop_dir / portable_dir / desktop_dest / portable_dest / desktop_out /
+# portable_out and the VIDEO_* values.
+finish_video_meta() {
+    # Fetch and embed poster/metadata
+    local poster_path="${desktop_dir}/poster.jpg"
+    if [[ ! -f "$poster_path" ]]; then
+        fetch_video_poster "$poster_path"
+    fi
+
+    # Fallback: extract cover art already embedded in the m4v (from a prior run)
+    # so the sidecar poster.jpg is always present even when TMDB fetch fails.
+    if [[ ! -f "$poster_path" ]] && [[ -f "$desktop_dest" ]]; then
+        local _nv
+        _nv=$(ffprobe -v error -select_streams v -show_entries stream=index \
+            -of csv=p=0 "$desktop_dest" 2>/dev/null | wc -l | tr -d ' ') || _nv=0
+        if (( ${_nv:-0} > 1 )); then
+            ffmpeg -nostdin -v error -i "$desktop_dest" -map 0:v:1 -vframes 1 \
+                "$poster_path" 2>/dev/null || true
+            [[ -f "$poster_path" ]] && \
+                echo "[INFO] Poster extracted from embedded cover art: $poster_path" >&2
+        fi
+    fi
+
+    # embed is non-fatal — a metadata failure must not abort the whole file
+    if [[ -f "$desktop_dest" ]]; then
+        embed_video_meta "$desktop_dest"  "$poster_path" "full" || \
+            echo "[WARN] Desktop metadata embed failed (non-fatal): $desktop_dest" >&2
+    fi
+    if [[ -f "$portable_dest" ]]; then
+        embed_video_meta "$portable_dest" "$poster_path" "portable" || \
+            echo "[WARN] Portable metadata embed failed (non-fatal): $portable_dest" >&2
+    fi
+
+    # Desktop sidecar: <video_base>.jpg (full resolution) — recognized by Infuse, Jellyfin, Kodi, etc.
+    local desktop_thumb="${desktop_dir}/${desktop_out}.jpg"
+    if [[ -f "$poster_path" && ! -f "$desktop_thumb" ]]; then
+        cp "$poster_path" "$desktop_thumb"
+    fi
+
+    # Portable poster.jpg — scaled to fit within the video frame size (PORTABLE_VIDEO_WIDTH×PORTABLE_VIDEO_HEIGHT).
+    # Same dimensions as the cover art embedded inside the M4V file.
+    local portable_poster="${portable_dir}/poster.jpg"
+    if [[ -f "$poster_path" && ! -f "$portable_poster" ]]; then
+        local _pw="${PORTABLE_VIDEO_WIDTH:-320}"
+        local _ph="${PORTABLE_VIDEO_HEIGHT:-240}"
+        "${FFMPEG_BIN:-ffmpeg}" -nostdin -y -v error -i "$poster_path" \
+            -vf "scale=${_pw}:${_ph}:force_original_aspect_ratio=decrease" \
+            -q:v 3 "$portable_poster" 2>/dev/null || cp "$poster_path" "$portable_poster"
+    fi
+
+    # Per-episode sidecar .jpg next to portable video — required for Walkman file browser thumbnails.
+    # Enabled by default (PORTABLE_VIDEO_SIDECAR_THUMB=1); set to 0 to disable.
+    if [[ "${PORTABLE_VIDEO_SIDECAR_THUMB:-1}" == "1" && -f "$poster_path" ]]; then
+        local portable_thumb="${portable_dir}/${portable_out}.jpg"
+        if [[ ! -f "$portable_thumb" ]]; then
+            local _tw="${PORTABLE_VIDEO_SIDECAR_THUMB_WIDTH:-240}"
+            local _th="${PORTABLE_VIDEO_SIDECAR_THUMB_HEIGHT:-320}"
+            "${FFMPEG_BIN:-ffmpeg}" -nostdin -y -v error -i "$poster_path" \
+                -vf "scale=${_tw}:${_th}:force_original_aspect_ratio=decrease" \
+                -q:v 3 "$portable_thumb" 2>/dev/null || true
+        fi
+    fi
 }
 
 # Probe a video file for resolution label and best audio language.

@@ -13,11 +13,19 @@ make test
 **Scan/verify → Ingest → Backup (UNSORTED → IMPORTS + CAMERA) → Desktop → Portable**. The UI has a fixed layout that fits the
 terminal (only the UP NEXT list scrolls): overall progress and ETA, a CATEGORIES panel (MUSIC, MOVIES, TV,
 PHOTOS: files complete / total and % in LIBRARY.DESKTOP and LIBRARY.PORTABLE), per-phase bars, per-file
-progress for every running worker (tagged with its category), and issues. Keys: `q` quit, `p` pause, arrows/PgUp/PgDn scroll.
+progress for every running worker (tagged with its category), and issues. Keys: `q` quit, `p` pause, arrows/PgUp/PgDn scroll. When the run ends the result stays on screen until `q`;
+closing the window (or an ssh drop, or SIGTERM) stops the workers and, once they are done, exits on its own
+and releases the run lock.
 `--plain` gives plain-text output.
 
 * **Encoding is unchanged.** All ffmpeg / magick / exiftool / flac commands still run in
   `orginize.sh`, `portablize.sh`, `convert.sh`, `metadata.sh`; Python plans, verifies and shows progress.
+* **The two libraries are folders you name.** `[paths] router_root` is the router disk; `desktop_folder` and
+  `portable_folder` are the two library folders in it (default `LIBRARY.DESKTOP` and `LIBRARY.PORTABLE`; a name may
+  hold a slash, e.g. `library/desktop`). After moving or renaming them on the router, set the new names and run
+  `python3 tools/migrate_library_root.py <old desktop folder> <old portable folder> --apply` once: the state is
+  rewritten to the new paths, so nothing is verified again or rebuilt. The names `LIBRARY.DESKTOP` and
+  `LIBRARY.PORTABLE` in this document stand for those two folders.
 * **Inputs are local.** `CAMERA` and `UNSORTED` live on a fast local disk (`[paths] local_root`);
   logs and staging are there too. Ingest copies them from the router (copy only, checksums logged).
   Nothing on the router is moved or deleted, except the library outputs the app rebuilds.
@@ -28,6 +36,24 @@ progress for every running worker (tagged with its category), and issues. Keys: 
   imported. A name already taken there by a different file gets `_1`, `_2` ... The folder is write-only
   (nothing is read from it, CAMERA is always filled from UNSORTED); if the copy fails the original stays in
   UNSORTED. `[imports] enabled` / `folder` in `settings.toml`; every copy is listed in `logs/imports.csv`.
+* **Video audio languages.** `[video] audio_langs` in `settings.toml` lists the languages kept in every movie
+  and TV output, desktop and portable (`"eng ukr"` on the laptop since 14 Dec 2026; before: `"eng ukr rus"`).
+  A track in any other language is left out; a source with no track in these languages keeps its audio as it
+  is. Subtitles are never copied.
+* **Files dropped straight into an inbox folder.** Nothing has to sit in a folder of its own: a file put directly
+  into `UNSORTED/MOVIES`, `TV`, `DOWNLOADS`, `PHOTOS` or `MUSIC` is processed like any other (a video or photo is
+  labelled by its file name, music by its tags). Before 15 Dec 2026 such files were skipped without a word.
+* **Tags added later (`[video] meta_backfill`, on).** When a run dies after a movie or episode is built but
+  before it is tagged (the router dropped off the network on 15 Dec 2026), the next run finds the library copy
+  without a title and adds the metadata and cover instead of only skipping it. The NOW panel says
+  `verifying copy` and `copying streams` for ffmpeg's checks and remuxes, and `encoding` only for a real encode.
+* **TV overrides (`tv-overrides.conf`).** For a show the automatic lookup cannot name or number, one line maps
+  the source folder to the show (`show|<folder>|<show name>|<TMDB id>|<poster>`) and one line per episode gives
+  its number and title (`episode|<show>|<SxxEyy or source file name>|<season>|<episode>|<title>|<year>`). A
+  given title is used as it stands; an empty one takes title, year and description from TMDB by number. The
+  file's header explains every field; `[video] tv_overrides` names the file (`""` = none).
+  `ORGANIZE_PLAN_ONLY=1 bash orginize.sh <file> <top folder> <LIBRARY.DESKTOP/TV>` prints what a file would
+  become (`[PLAN]` line: names, show, season, episode, title, year, genre, poster) and writes nothing.
 * **Always verified.** Every run scans all files; zero-length, corrupt, truncated or short outputs are
   detected (JPEG structure, ffprobe duration vs. source, tail decode) and rebuilt. Moving camera
   originals from UNSORTED into CAMERA: every file from a camera card is archived whatever its format (RAW,

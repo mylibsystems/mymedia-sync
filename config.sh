@@ -55,12 +55,16 @@ VIDEO_SOURCE="${VIDEO_SOURCE:-${UNSORTED_ROOT}/VIDEO}"
 # with free space while the source (UNSORTED) stays on another drive, e.g.:
 #     DESKTOP_MOVIES_ROOT=/run/media/roman/MEDIA/LIBRARY.DESKTOP/MOVIES \
 #         ENABLE_PORTABLE=0 ./sync.sh movies
-DESKTOP_MUSIC_ROOT="${DESKTOP_MUSIC_ROOT:-${MEDIA_PATH}/LIBRARY.DESKTOP/MUSIC}"
-DESKTOP_MOVIES_ROOT="${DESKTOP_MOVIES_ROOT:-${MEDIA_PATH}/LIBRARY.DESKTOP/MOVIES}"
-DESKTOP_TV_ROOT="${DESKTOP_TV_ROOT:-${MEDIA_PATH}/LIBRARY.DESKTOP/TV}"
-DESKTOP_PHOTOS_ROOT="${DESKTOP_PHOTOS_ROOT:-${MEDIA_PATH}/LIBRARY.DESKTOP/PHOTOS}"
+# The two library folders under MEDIA_PATH ([paths] desktop_folder / portable_folder in settings.toml).
+# A name may hold a slash: library/desktop.
+LIBRARY_DESKTOP_NAME="${LIBRARY_DESKTOP_NAME:-LIBRARY.DESKTOP}"
+LIBRARY_PORTABLE_NAME="${LIBRARY_PORTABLE_NAME:-LIBRARY.PORTABLE}"
+DESKTOP_MUSIC_ROOT="${DESKTOP_MUSIC_ROOT:-${MEDIA_PATH}/${LIBRARY_DESKTOP_NAME}/MUSIC}"
+DESKTOP_MOVIES_ROOT="${DESKTOP_MOVIES_ROOT:-${MEDIA_PATH}/${LIBRARY_DESKTOP_NAME}/MOVIES}"
+DESKTOP_TV_ROOT="${DESKTOP_TV_ROOT:-${MEDIA_PATH}/${LIBRARY_DESKTOP_NAME}/TV}"
+DESKTOP_PHOTOS_ROOT="${DESKTOP_PHOTOS_ROOT:-${MEDIA_PATH}/${LIBRARY_DESKTOP_NAME}/PHOTOS}"
 # The camera library (archive of untouched camera originals) lives at the ROOT of
-# the drive, next to UNSORTED — it is its own share, not inside LIBRARY.DESKTOP.
+# the drive, next to UNSORTED — it is its own folder, not inside the desktop library.
 DESKTOP_CAMERA_ROOT="${DESKTOP_CAMERA_ROOT:-${MEDIA_PATH}/CAMERA}"
 # Until the router exports the root CAMERA folder as its own SMB share, use the
 # router's NFS export of the SAME disk (only for the router layout).
@@ -83,10 +87,10 @@ camera_library_ready() {
     [[ -n "$a" && ( "$a" == "$b" || ( -n "$m" && "$a" != "$m" ) ) ]]
 }
 
-PORTABLE_MUSIC_ROOT="${PORTABLE_MUSIC_ROOT:-${MEDIA_PATH}/LIBRARY.PORTABLE/MUSIC}"
-PORTABLE_MOVIES_ROOT="${PORTABLE_MOVIES_ROOT:-${MEDIA_PATH}/LIBRARY.PORTABLE/MOVIES}"
-PORTABLE_TV_ROOT="${PORTABLE_TV_ROOT:-${MEDIA_PATH}/LIBRARY.PORTABLE/TV}"
-PORTABLE_PHOTOS_ROOT="${PORTABLE_PHOTOS_ROOT:-${MEDIA_PATH}/LIBRARY.PORTABLE/PHOTOS}"
+PORTABLE_MUSIC_ROOT="${PORTABLE_MUSIC_ROOT:-${MEDIA_PATH}/${LIBRARY_PORTABLE_NAME}/MUSIC}"
+PORTABLE_MOVIES_ROOT="${PORTABLE_MOVIES_ROOT:-${MEDIA_PATH}/${LIBRARY_PORTABLE_NAME}/MOVIES}"
+PORTABLE_TV_ROOT="${PORTABLE_TV_ROOT:-${MEDIA_PATH}/${LIBRARY_PORTABLE_NAME}/TV}"
+PORTABLE_PHOTOS_ROOT="${PORTABLE_PHOTOS_ROOT:-${MEDIA_PATH}/${LIBRARY_PORTABLE_NAME}/PHOTOS}"
 
 # True when PATH is inside the library CAMERA archive. Nothing there is ever
 # deleted or overwritten, not even a corrupt file.
@@ -177,7 +181,8 @@ GENRE_FALLBACK="${GENRE_FALLBACK:-Unknown}"
 # Whitespace-separated list of ISO 639-2 language codes to KEEP in desktop video.
 # Tracks in any other language are dropped from the output.
 # Leave empty to keep all tracks.
-DESKTOP_VIDEO_AUDIO_LANGS="eng ukr rus"
+# Set by [video] audio_langs in settings.toml (the app exports it); this is the default without the app.
+DESKTOP_VIDEO_AUDIO_LANGS="${DESKTOP_VIDEO_AUDIO_LANGS-eng ukr rus}"
 
 DESKTOP_VIDEO_CODEC="libx264"
 DESKTOP_VIDEO_PROFILE="high"
@@ -210,7 +215,7 @@ PORTABLE_VIDEO_AUDIO_BITRATE="288k" # Walkman AAC-LC max 288 kbps/ch; 288k stere
 PORTABLE_VIDEO_AUDIO_RATE=48000    # Walkman max 48 kHz
 # Whitespace-separated list of ISO 639-2 language codes to keep in portable video.
 # Leave empty to keep all tracks.
-PORTABLE_VIDEO_AUDIO_LANGS="eng ukr rus"
+PORTABLE_VIDEO_AUDIO_LANGS="${PORTABLE_VIDEO_AUDIO_LANGS-eng ukr rus}"
 # Max audio tracks kept PER LANGUAGE in portable video (device plays one track
 # at a time; keeping every dub/commentary bloats the file past the 2 GB limit).
 PORTABLE_VIDEO_AUDIO_TRACKS_PER_LANG=1
@@ -262,6 +267,11 @@ PORTABLE_PHOTO_THUMB_SIZE=160      # embedded EXIF thumbnail px (larger for 4K i
 # Keys are never committed: put them in the git-ignored config.local.sh (or export them).
 [[ -f "${SCRIPT_DIR}/config.local.sh" ]] && source "${SCRIPT_DIR}/config.local.sh"
 TMDB_API_KEY="${TMDB_API_KEY:-}"
+# Curated TV overrides (show name + TMDB id per source folder, number and title per episode).
+# Set by [video] tv_overrides in settings.toml; empty = no overrides.
+TV_OVERRIDES_FILE="${TV_OVERRIDES_FILE-${SCRIPT_DIR}/tv-overrides.conf}"
+# 1 = a library video found without a title tag (its tagging never ran) gets metadata and cover on the next run.
+VIDEO_META_BACKFILL="${VIDEO_META_BACKFILL-1}"
 LASTFM_API_KEY="${LASTFM_API_KEY:-}"
 ACOUSTID_API_KEY="${ACOUSTID_API_KEY:-}"
 METADATA_TIMEOUT=10                # seconds per HTTP request

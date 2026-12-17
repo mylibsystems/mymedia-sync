@@ -13,8 +13,8 @@ PHASES = [
     ("scan", "Scan & verify", "inventory every input and output, confirm each is complete"),
     ("ingest", "Ingest", "router → local disk (copy only, router untouched)"),
     ("backup", "Backup", "UNSORTED/CAMERA → CAMERA (protected archive)"),
-    ("desktop", "Desktop", "CAMERA / UNSORTED → LIBRARY.DESKTOP"),
-    ("portable", "Portable", "LIBRARY.DESKTOP → LIBRARY.PORTABLE"),
+    ("desktop", "Desktop", "CAMERA / UNSORTED → desktop library"),
+    ("portable", "Portable", "desktop library → portable library"),
     ("finalize", "Finalize", "playlists, cleanup, final confirmation"),
 ]
 PHASE_KEYS = [p[0] for p in PHASES]
@@ -96,10 +96,10 @@ class PhaseState:
 @dataclass
 class CatState:
     """Files of one category (MUSIC, MOVIES, TV, PHOTOS): how many have a complete library copy."""
-    d_total: int = 0           # LIBRARY.DESKTOP copies expected
+    d_total: int = 0           # desktop library copies expected
     d_done: int = 0            # ... complete (already confirmed + built in this run)
     d_failed: int = 0
-    p_total: int = 0           # LIBRARY.PORTABLE copies expected
+    p_total: int = 0           # portable library copies expected
     p_done: int = 0
     p_failed: int = 0
 
@@ -118,6 +118,7 @@ class Status:
         self.finished = 0.0
         self.paused = False
         self.stop_requested = False
+        self.stop_signal = ""                 # "SIGHUP" / "SIGTERM" when a signal (not the q key) asked to stop
         self.state = "starting"                # starting | running | finishing | done | stopped | failed
         self.current_phase = ""
         self.message = ""

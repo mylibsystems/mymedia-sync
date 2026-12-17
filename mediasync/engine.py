@@ -67,6 +67,32 @@ def _comm(pid: int) -> str:
         return ""
 
 
+def _cmdline(pid: int) -> list[str]:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return f.read().decode("utf-8", "replace").split("\0")
+    except OSError:
+        return []
+
+
+def step_for(comm: str, argv: list[str]) -> str:
+    """The step a tool stands for. ffmpeg decoding to nowhere (-f null) is the check of a finished file,
+    and ffmpeg copying the picture (-c copy / -c:v copy) is a remux: neither is an encode."""
+    step = _STEP_BY_COMMAND.get(comm, "")
+    if comm == "ffmpeg":
+        pairs = list(zip(argv, argv[1:]))
+        if ("-f", "null") in pairs:
+            return "verifying copy"
+        if any(x in ("-c", "-c:v", "-vcodec") and y == "copy" for x, y in pairs):
+            return "copying streams"
+    return step
+
+
+def _step_of(pid: int) -> str:
+    comm = _comm(pid)
+    return step_for(comm, _cmdline(pid) if comm == "ffmpeg" else [])
+
+
 def current_step(root_pid: int) -> str:
     """Name what the worker is running right now (deepest known tool). Linux /proc; '' elsewhere."""
     if not os.path.isdir("/proc"):
@@ -77,7 +103,7 @@ def current_step(root_pid: int) -> str:
     while stack and seen < 200:
         pid, d = stack.pop()
         seen += 1
-        step = _STEP_BY_COMMAND.get(_comm(pid), "")
+        step = _step_of(pid)
         if step and d >= depth:
             best, depth = step, d
         stack += [(c, d + 1) for c in _children(pid)]

@@ -78,6 +78,10 @@ class ExifToolServer:
             self._proc.wait(timeout=10)
         except Exception:
             self._proc.kill()
+            try:
+                self._proc.wait(timeout=10)   # reap it: never leave a zombie behind
+            except Exception:
+                pass
 
 
 class ExifPool:

@@ -227,7 +227,7 @@ def _pct(done, total):
 
 def _categories(snap, h, cols, ascii_only):
     """Progress per kind of file: how many MUSIC / MOVIES / TV / PHOTOS files have a complete copy in
-    LIBRARY.DESKTOP and in LIBRARY.PORTABLE (confirmed earlier + finished in this run)."""
+    the desktop library and in the portable library (confirmed earlier + finished in this run)."""
     if h <= 0:
         return []
     cats = snap.get("categories") or []
@@ -235,7 +235,7 @@ def _categories(snap, h, cols, ascii_only):
         bits = [f"{CAT_TITLE[c[0]]} {_pct(c[1], c[2])}%/{_pct(c[4], c[5])}%" for c in cats]
         text = " CATEGORIES (desktop/portable)  " + "   ".join(bits) if bits else " CATEGORIES  counting files…"
         return [_row((fit(text, cols, pad=False), "hdr"), cols=cols)]
-    right = "LIBRARY.DESKTOP  ·  LIBRARY.PORTABLE"
+    right = "DESKTOP  ·  PORTABLE"
     rows = [_section("CATEGORIES", right, cols)]
     if not cats:
         rows.append(_row(("   counting files…", "dim"), cols=cols))
@@ -475,6 +475,11 @@ def _styles(use_color: bool) -> dict:
     return d
 
 
+def ui_should_exit(status, run_alive: bool) -> bool:
+    """The result stays on screen until q, unless a signal stopped the run (SIGHUP: the terminal is gone)."""
+    return not run_alive and bool(status.stop_signal)
+
+
 def run_tui(status, log, thread, stop, request_stop) -> None:
     locale.setlocale(locale.LC_ALL, "")
     ascii_only = "UTF" not in (locale.getpreferredencoding(False) or "").upper()
@@ -499,6 +504,11 @@ def run_tui(status, log, thread, stop, request_stop) -> None:
         mbps = None
         quit_count = 0
         while True:
+            if ui_should_exit(status, thread.is_alive()):
+                return
+            if status.stop_signal == "SIGHUP":
+                time.sleep(0.2)           # terminal gone: no drawing, no reads (they fail at once and would spin)
+                continue
             now = time.time()
             snap = status.snapshot()
             snap["recent"] = list(log.recent_issues)[-6:]
@@ -546,7 +556,12 @@ def run_tui(status, log, thread, stop, request_stop) -> None:
             if not thread.is_alive() and snap["state"] in ("done", "stopped", "failed"):
                 pass                      # keep the result on screen until the user presses q
 
-    curses.wrapper(main)
+    try:
+        curses.wrapper(main)
+    except curses.error:
+        if status.stop_signal != "SIGHUP":
+            raise
+        # the terminal is gone: restoring it fails, and there is nothing left to restore
 
 
 def snap_bytes(status) -> int:

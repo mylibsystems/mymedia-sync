@@ -35,7 +35,7 @@ fi
 # Map a desktop path to its portable sibling directory (swap the tier root).
 _portable_dir_for() {
     local desktop_dir="$1"
-    printf '%s' "${desktop_dir/LIBRARY.DESKTOP/LIBRARY.PORTABLE}"
+    printf '%s' "${desktop_dir/$LIBRARY_DESKTOP_NAME/$LIBRARY_PORTABLE_NAME}"
 }
 
 # Derive one portable VIDEO (.m4v) from a finished desktop .m4v.

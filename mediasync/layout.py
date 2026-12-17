@@ -1,4 +1,4 @@
-"""Folder layout of the photo libraries (LIBRARY.DESKTOP/PHOTOS and LIBRARY.PORTABLE/PHOTOS).
+"""Folder layout of the photo libraries (PHOTOS in the desktop and in the portable library).
 
 "day"   = PHOTOS/YYYY-MM-DD/<name>   (the original layout)
 "month" = PHOTOS/YYYY/MM/<name>

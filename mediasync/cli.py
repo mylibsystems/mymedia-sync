@@ -26,6 +26,20 @@ def build_guard(s: config.Settings) -> Guard:
                  delete_roots=delete_roots)
 
 
+def install_stop_signals(status, request_stop) -> None:
+    """SIGTERM, and SIGHUP (terminal closed / ssh dropped), stop the workers and remember which signal it was.
+
+    The TUI exits on its own once the run is over and a signal asked to stop: nobody is left to press q
+    (a closed terminal used to leave the process spinning forever, holding the run lock).
+    """
+    def on_signal(signum, frame):
+        status.stop_signal = signal.Signals(signum).name
+        request_stop()
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGHUP, on_signal)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="mediasync", description="MyMedia sync: ingest → backup → desktop → portable")
     ap.add_argument("--settings", help="path to settings.toml")
@@ -87,8 +101,7 @@ def main(argv=None) -> int:
         status.state = "finishing"
         ctx.engine.terminate_all()
 
-    signal.signal(signal.SIGTERM, request_stop)
-    signal.signal(signal.SIGHUP, request_stop)    # terminal closed / ssh dropped: stop the workers too, never orphan them
+    install_stop_signals(status, request_stop)
     th.start()
     use_tui = sys.stdout.isatty() and not args.plain and os.environ.get("TERM", "") not in ("", "dumb")
     try:
@@ -107,8 +120,12 @@ def main(argv=None) -> int:
         state.close()
     snap = status.snapshot()
     if use_tui:
-        print(f"mediasync: {snap['state']}  (logs: {log.dir})")
-        for ln in snap["summary"]:
-            print("  " + ln)
+        try:
+            print(f"mediasync: {snap['state']}  (logs: {log.dir})")
+            for ln in snap["summary"]:
+                print("  " + ln)
+            sys.stdout.flush()
+        except OSError:
+            pass                      # terminal closed: the summary is in the run log
     failed = sum(p[5] for p in snap["phases"])
     return 0 if snap["state"] == "done" and failed == 0 and log.counts["ERROR"] == 0 else 1

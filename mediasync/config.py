@@ -19,7 +19,8 @@ SOURCE_TYPES = ("CAMERA", "DOWNLOADS", "MUSIC", "MOVIES", "TV", "PHOTOS", "VIDEO
 LIBRARY_TYPES = ("MUSIC", "MOVIES", "TV", "PHOTOS")
 
 DEFAULTS = {
-    "paths": {"local_root": "", "router_root": "/mnt/router-smb"},
+    "paths": {"local_root": "", "router_root": "/mnt/router-smb",
+              "desktop_folder": "LIBRARY.DESKTOP", "portable_folder": "LIBRARY.PORTABLE"},
     "ingest": {"enabled": True, "from_root": "", "verify": True, "streams": 3},
     "run": {"workers": 0, "video_workers": 2, "retry": 1, "deep_verify": False},
     "safety": {"allow_router_inputs": False, "min_free_gb": 2, "atomic_publish": True, "source_delete_check": "full"},
@@ -28,6 +29,7 @@ DEFAULTS = {
     "dates": {"video_local_time": True, "archive_folder_for_undated": True, "name_before_file_date": True},
     "layout": {"library_photos": "day", "camera": "date"},
     "imports": {"enabled": True, "folder": "IMPORTS"},
+    "video": {"audio_langs": "eng ukr rus", "tv_overrides": "tv-overrides.conf", "meta_backfill": True},
 }
 
 
@@ -93,8 +95,13 @@ class Settings:
     camera_layout: str = "date"
     imports_enabled: bool = True
     imports_folder: str = "IMPORTS"
+    video_audio_langs: str = "eng ukr rus"
+    tv_overrides: str = "tv-overrides.conf"
+    video_meta_backfill: bool = True
     repair_enabled: bool = True
     repair_music_sources: tuple = ()
+    desktop_folder: str = "LIBRARY.DESKTOP"     # under router_root; may hold a slash ("library/desktop")
+    portable_folder: str = "LIBRARY.PORTABLE"
     repo: Path = REPO
     settings_file: Path | None = None
 
@@ -124,6 +131,14 @@ class Settings:
         return self.local_root / self.imports_folder
 
     @property
+    def tv_overrides_file(self) -> str:
+        """The curated TV overrides file the workers read; "" = none."""
+        if not self.tv_overrides:
+            return ""
+        p = Path(self.tv_overrides)
+        return str(p if p.is_absolute() else self.repo / p)
+
+    @property
     def logs(self) -> Path:
         return (self.local_root / "logs") if self.local_root else (self.repo / "logs")
 
@@ -133,11 +148,11 @@ class Settings:
 
     @property
     def desktop_root(self) -> Path:
-        return self.router_root / "LIBRARY.DESKTOP"
+        return self.router_root / self.desktop_folder
 
     @property
     def portable_root(self) -> Path:
-        return self.router_root / "LIBRARY.PORTABLE"
+        return self.router_root / self.portable_folder
 
     def source_dir(self, kind: str) -> Path:
         return self.unsorted / kind
@@ -162,6 +177,8 @@ class Settings:
         env = dict(os.environ)
         env.update({
             "MEDIA_PATH": str(self.router_root),
+            "LIBRARY_DESKTOP_NAME": self.desktop_folder,
+            "LIBRARY_PORTABLE_NAME": self.portable_folder,
             "UNSORTED_ROOT": str(self.unsorted),
             "DESKTOP_MUSIC_ROOT": str(self.desktop("MUSIC")),
             "DESKTOP_MOVIES_ROOT": str(self.desktop("MOVIES")),
@@ -185,6 +202,10 @@ class Settings:
             "DATE_NAME_BEFORE_FILE_DATE": "1" if self.date_name_before_file_date else "0",
             "LIBRARY_PHOTO_LAYOUT": self.library_photos,
             "CAMERA_LAYOUT": self.camera_layout,
+            "DESKTOP_VIDEO_AUDIO_LANGS": self.video_audio_langs,
+            "PORTABLE_VIDEO_AUDIO_LANGS": self.video_audio_langs,
+            "TV_OVERRIDES_FILE": self.tv_overrides_file,
+            "VIDEO_META_BACKFILL": "1" if self.video_meta_backfill else "0",
             "SYNC_AUTOTEE": "0",
             "MEDIASYNC_DIRS_READY": "1",          # the app creates the folders once; workers skip mkdir
             "MAX_PARALLEL_JOBS": str(self.n_workers),
@@ -193,6 +214,11 @@ class Settings:
         if extra:
             env.update({k: str(v) for k, v in extra.items()})
         return env
+
+
+def _folder(value, default: str) -> str:
+    """A library folder name relative to router_root: no leading or trailing slash, never empty."""
+    return str(value or "").strip().strip("/") or default
 
 
 def load(path: str | os.PathLike | None = None) -> Settings:
@@ -211,6 +237,7 @@ def load(path: str | os.PathLike | None = None) -> Settings:
     rot = cfg.get("rotation", {})
     lay = cfg.get("layout", {})
     imp = cfg.get("imports", {})
+    vid = cfg.get("video", {})
     srcs = rep.get("music_sources") or []
     if isinstance(srcs, str):
         srcs = [srcs]
@@ -220,6 +247,8 @@ def load(path: str | os.PathLike | None = None) -> Settings:
     return Settings(
         local_root=Path(local) if local else None,
         router_root=router,
+        desktop_folder=_folder(p.get("desktop_folder"), "LIBRARY.DESKTOP"),
+        portable_folder=_folder(p.get("portable_folder"), "LIBRARY.PORTABLE"),
         ingest_enabled=bool(ing.get("enabled", True)),
         ingest_from=Path(from_root) if from_root else router,
         ingest_verify=bool(ing.get("verify", True)),
@@ -242,6 +271,9 @@ def load(path: str | os.PathLike | None = None) -> Settings:
         camera_layout=layout.normalize_camera(lay.get("camera", "date")),
         imports_enabled=bool(imp.get("enabled", True)),
         imports_folder=str(imp.get("folder", "IMPORTS") or "").strip().strip("/"),
+        video_audio_langs=" ".join(str(vid.get("audio_langs", "eng ukr rus") or "").lower().split()),
+        tv_overrides=str(vid.get("tv_overrides", "tv-overrides.conf") or "").strip(),
+        video_meta_backfill=bool(vid.get("meta_backfill", True)),
         repair_enabled=bool(rep.get("enabled", True)),
         repair_music_sources=tuple(str(x) for x in srcs if str(x).strip()),
         settings_file=used,
@@ -251,6 +283,9 @@ def load(path: str | os.PathLike | None = None) -> Settings:
 def validate(s: Settings) -> list[str]:
     """Return a list of blocking problems (empty list = good to run)."""
     problems: list[str] = []
+    d, q = s.desktop_folder, s.portable_folder
+    if d == q or d.startswith(q + "/") or q.startswith(d + "/"):
+        problems.append(f"[paths] desktop_folder and portable_folder must be two separate folders: {d!r}, {q!r}")
     wrong = layout.camera_foreign_dirs(s.camera, s.camera_layout)
     if wrong:
         problems.append(f"{s.camera} still has folders of the other camera layout ({', '.join(wrong)} ...) but "

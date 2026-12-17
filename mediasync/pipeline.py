@@ -499,16 +499,20 @@ class Pipeline:
             by_top: dict[str, list] = {}
             for rel, size, mt in rows:
                 if "/" not in rel:
-                    continue                       # stray files directly in the folder are ignored
+                    # A file put directly into the folder is an item like any other: nothing has to sit in a
+                    # folder of its own. A video / photo is labelled by its name, music by its own tags.
+                    by_top.setdefault("", []).append((rel, size))
+                    continue
                 by_top.setdefault(rel.split("/", 1)[0], []).append((rel, size))
-            for top, files in sorted(by_top.items()):
-                srcdir = str(self.s.source_dir(kind) / top) + "/"      # trailing slash, as sync.sh passes it
+            for folder, files in sorted(by_top.items()):
+                srcdir = str(self.s.source_dir(kind) / folder).rstrip("/") + "/"   # trailing slash, as sync.sh passes it
                 for rel, size in sorted(files):
                     c = fsutil.classify(os.path.basename(rel))
                     ok = (c == "audio") if kind == "MUSIC" else (c in ("video", "photo"))
                     if not ok:
                         continue
                     full = str(self.s.source_dir(kind) / rel)
+                    top = folder or ("" if kind == "MUSIC" else os.path.splitext(os.path.basename(rel))[0])
                     t = Task(self.ctx.next_id(), "desktop", "video" if c == "video" else ("audio" if c == "audio" else "photo"),
                              os.path.basename(rel), full, size, units=2,
                              meta={"combined": True, "stage": kind, "lib": lib, "top": top, "srcdir": srcdir})
@@ -673,7 +677,7 @@ class Pipeline:
         self._prepare_combined(combined)
         tasks += combined
         tasks.sort(key=lambda t: (0 if t.kind == "video" else 1, -t.size))
-        st.begin_phase("desktop", len(tasks), "building LIBRARY.DESKTOP")
+        st.begin_phase("desktop", len(tasks), "building the desktop library")
         self.log.info("desktop", f"{len(tasks)} outputs to build")
         if not tasks:
             st.end_phase("desktop", "done")
@@ -895,7 +899,7 @@ class Pipeline:
         for lib in ("PHOTOS", "MUSIC", "MOVIES", "TV"):
             inv.desktop[lib] = {r: (sz, mt) for r, sz, mt in fsutil.scan_tree(self.s.desktop(lib))}
             inv.portable[lib] = {r: (sz, mt) for r, sz, mt in fsutil.scan_tree(self.s.portable(lib))}
-        st.message = "Verifying what is already in LIBRARY.PORTABLE…"
+        st.message = "Verifying what is already in the portable library…"
         plan = self.plan_portable(inv)
         tasks: list[Task] = []
         for it in plan["todo"]:
@@ -914,7 +918,7 @@ class Pipeline:
             self.log.warn("portable", f"cannot derive: desktop copy is damaged ({b.get('desktop_detail', '')})",
                           str(self.s.desktop(b["lib"]) / b["rel"]))
         tasks.sort(key=lambda t: (0 if t.kind == "video" else 1, -t.size))
-        st.begin_phase("portable", len(tasks), "deriving LIBRARY.PORTABLE from LIBRARY.DESKTOP")
+        st.begin_phase("portable", len(tasks), "deriving the portable library from the desktop one")
         self.log.info("portable", f"{len(tasks)} outputs to derive ({len(plan['blocked'])} blocked by damaged desktop files)")
         if not tasks:
             st.end_phase("portable")

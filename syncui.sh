@@ -287,7 +287,7 @@ spawn_counter() {
         roots_for "$ccat"; pend="PEND_LINES=("
         while IFS= read -r g; do
             [[ -z "$g" ]] && continue
-            name=$(basename "$g"); gp="${g/LIBRARY.DESKTOP/LIBRARY.PORTABLE}"
+            name=$(basename "$g"); gp="${g/${LIBRARY_DESKTOP_NAME:-LIBRARY.DESKTOP}/${LIBRARY_PORTABLE_NAME:-LIBRARY.PORTABLE}}"
             dc=$(count_lib "$g"  "$DGLOB" "$DGLOB2")
             pc=$(count_lib "$gp" "$PGLOB" "$DGLOB2" "$UI_THRESHOLD")
             (( dc > 0 && pc >= dc )) && continue
