@@ -1,3 +1,9 @@
+## v1.3.0 (2026-12-17)
+
+### Feat
+
+- the two library folders are settings (library/desktop, library/portable); TV overrides, loose files, metadata backfill
+
 ## v1.2.0 (2026-12-14)
 
 ### Feat
