@@ -1,3 +1,13 @@
+## v1.4.0 (2026-12-17)
+
+### Feat
+
+- every folder name is a setting ([folders]); the laptop uses lower-case names
+
+### Fix
+
+- the rotation step works with settings that name no backup folder
+
 ## v1.3.0 (2026-12-17)
 
 ### Feat
