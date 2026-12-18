@@ -56,7 +56,7 @@ DEFAULTS = {
             "refs": "", "bframes": "", "preset": "medium", "audio_codec": "libfdk_aac", "audio_bitrate": "160k",
             "audio_rate": 48000, "audio_channels": 2, "full_range": False, "force_sdr": True,
             "sidecar_thumb": False, "thumb_width": 240, "thumb_height": 320,
-            "tonemap": "hable", "tonemap_npl": 100, "tonemap_desat": 0,
+            "tonemap": "mobius", "tonemap_npl": 100, "tonemap_desat": 0,
         },
     },
 }
