@@ -1,3 +1,9 @@
+## v1.7.0 (2026-12-18)
+
+### Feat
+
+- the iphone6s profile converts HDR with the mobius curve
+
 ## v1.6.0 (2026-12-18)
 
 ### Feat
