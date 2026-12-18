@@ -1,3 +1,9 @@
+## v1.5.0 (2026-12-18)
+
+### Feat
+
+- portable profiles (walkman, iphone6s), movies / tv only runs, resolution word by width
+
 ## v1.4.0 (2026-12-17)
 
 ### Feat
