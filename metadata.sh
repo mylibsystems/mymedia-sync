@@ -1886,10 +1886,18 @@ probe_video_info() {
         vid_height="${vid_height//[!0-9]/}"
         vid_height="${vid_height:-0}"
     fi
-    if   (( vid_height >= 4320 )); then VIDEO_RES_LABEL="8K"
-    elif (( vid_height >= 2160 )); then VIDEO_RES_LABEL="4K"
-    elif (( vid_height >= 1080 )); then VIDEO_RES_LABEL="2K"
-    elif (( vid_height >= 720  )); then VIDEO_RES_LABEL="1K"
+    # A wide film is shorter than its class's 16:9 frame (3840x1600, 1920x800): the width counts as well.
+    local vid_width=0
+    if [[ "${VIDEO_LABEL_BY_WIDTH:-1}" == "1" ]] && command -v ffprobe &>/dev/null; then
+        vid_width="$(ffprobe -v error -select_streams v:0 \
+            -show_entries stream=width -of csv=p=0 "$file" 2>/dev/null | head -1)"
+        vid_width="${vid_width//[!0-9]/}"
+        vid_width="${vid_width:-0}"
+    fi
+    if   (( vid_height >= 4320 || vid_width >= 7680 )); then VIDEO_RES_LABEL="8K"
+    elif (( vid_height >= 2160 || vid_width >= 3840 )); then VIDEO_RES_LABEL="4K"
+    elif (( vid_height >= 1080 || vid_width >= 1920 )); then VIDEO_RES_LABEL="2K"
+    elif (( vid_height >= 720  || vid_width >= 1280 )); then VIDEO_RES_LABEL="1K"
     else                                VIDEO_RES_LABEL="SD"
     fi
 

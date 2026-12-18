@@ -777,7 +777,17 @@ convertToDesktopMp4() {
     commit_staged "$staged" "$dest"
 }
 
-# Convert video to H.264 Baseline 320×240 MP4 (portable, Sony NWZ-A720)
+# Scale filter of the portable copy: letterboxed to exactly W x H (PORTABLE_VIDEO_PAD=1, the Walkman) or fitted
+# inside W x H with even sides and no bars (0, a phone that scales the picture itself).
+_portable_scale_filter() {
+    if [[ "${PORTABLE_VIDEO_PAD:-1}" == "1" ]]; then
+        printf '%s' "scale=$1:$2:force_original_aspect_ratio=decrease,pad=$1:$2:(ow-iw)/2:(oh-ih)/2"
+    else
+        printf '%s' "scale=$1:$2:force_original_aspect_ratio=decrease:force_divisible_by=2"
+    fi
+}
+
+# Convert video to the portable profile's H.264 MP4 (default: Baseline 320×240, Sony NWZ-A720)
 convertToPortableMp4() {
     local input="$1"
     local dest="$2"   # full destination file path
@@ -872,10 +882,10 @@ convertToPortableMp4() {
     local _scale_filter="" _hdr_filter=""
     if [[ -n "$_src_vw" && -n "$_src_vh" ]] && (( _src_vw > W || _src_vh > H )); then
         debug_log "Downscaling portable video ${_src_vw}x${_src_vh} → ${W}x${H}: $input"
-        _scale_filter="scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2"
+        _scale_filter="$(_portable_scale_filter "$W" "$H")"
     elif [[ -z "$_src_vw" || -z "$_src_vh" ]]; then
         debug_log "Could not read source dimensions; applying scale filter as fallback: $input"
-        _scale_filter="scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2"
+        _scale_filter="$(_portable_scale_filter "$W" "$H")"
     else
         debug_log "Portable video ${_src_vw}x${_src_vh} fits within ${W}x${H} — no upscale: $input"
     fi
@@ -909,6 +919,13 @@ convertToPortableMp4() {
     done
     [[ -n "$_vf_chain" ]] && _vf_args=("-vf" "$_vf_chain")
 
+    # Values a profile may leave empty (or 0 for the frame rate) are not passed: the encoder / source decides.
+    local -a _opt=()
+    [[ -n "${PORTABLE_VIDEO_PRESET:-}" ]] && _opt+=(-preset "${PORTABLE_VIDEO_PRESET}")
+    [[ -n "${PORTABLE_VIDEO_FPS:-}" && "${PORTABLE_VIDEO_FPS}" != "0" ]] && _opt+=(-r "${PORTABLE_VIDEO_FPS}")
+    [[ -n "${PORTABLE_VIDEO_REFS:-}" ]] && _opt+=(-refs "${PORTABLE_VIDEO_REFS}")
+    [[ -n "${PORTABLE_VIDEO_BFRAMES:-}" ]] && _opt+=(-bf "${PORTABLE_VIDEO_BFRAMES}")
+
     debug_log "Converting to portable MP4 (max ${W}x${H}): $input → $staged"
     _ffmpeg_or_fail -y -i "$input" \
         "${audio_map[@]}" \
@@ -925,14 +942,12 @@ convertToPortableMp4() {
         -crf "${PORTABLE_VIDEO_CRF}" \
         -maxrate "${PORTABLE_VIDEO_MAXRATE}" \
         -bufsize "${PORTABLE_VIDEO_BUFSIZE}" \
-        -r "${PORTABLE_VIDEO_FPS}" \
-        -refs "${PORTABLE_VIDEO_REFS}" \
-        -bf "${PORTABLE_VIDEO_BFRAMES}" \
+        ${_opt[@]+"${_opt[@]}"} \
         -af "aresample=async=1:min_hard_comp=0.100000:first_pts=0" \
         -c:a "${PORTABLE_VIDEO_AUDIO_CODEC}" \
         -b:a "${PORTABLE_VIDEO_AUDIO_BITRATE}" \
         -ar "${PORTABLE_VIDEO_AUDIO_RATE}" \
-        -ac 2 \
+        -ac "${PORTABLE_VIDEO_AUDIO_CHANNELS:-2}" \
         -movflags +faststart -f mp4 \
         "$staged" || return 1
 

@@ -219,14 +219,15 @@ def is_output_media(rel: str) -> str | None:
     return None
 
 
-def portable_rel(lib: str, desktop_rel: str) -> str:
-    """Expected portable path for a desktop file (mirrors portablize.sh)."""
+def portable_rel(lib: str, desktop_rel: str, label: str = "SD") -> str:
+    """Expected portable path for a desktop file (mirrors portablize.sh). `label` is the word the profile
+    of that library puts in the brackets of a movie / episode name."""
     d, name = os.path.split(desktop_rel)
     stem = name.rsplit(".", 1)[0]
     if lib == "MUSIC":
         out = stem + ".m4a"
     elif lib in ("MOVIES", "TV"):
-        out = _LABEL_RE.sub("", stem) + " [SD].m4v"
+        out = _LABEL_RE.sub("", stem) + f" [{label}].m4v"
     else:
         out = name                      # photos & camera videos keep their name
     return os.path.join(d, out) if d else out

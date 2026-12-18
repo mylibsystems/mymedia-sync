@@ -208,20 +208,29 @@ DESKTOP_VIDEO_AUDIO_RATE=48000
 # ---------------------------------------------------------------------------
 # Video — Portable (H.264 Baseline, Sony NWZ-A720)
 # ---------------------------------------------------------------------------
-PORTABLE_VIDEO_CODEC="libx264"
-PORTABLE_VIDEO_PROFILE="baseline"
-PORTABLE_VIDEO_LEVEL="1.3"         # Walkman supports AVC Baseline up to Level 1.3
-PORTABLE_VIDEO_WIDTH=320           # Walkman max QVGA 320×240
-PORTABLE_VIDEO_HEIGHT=240
-PORTABLE_VIDEO_CRF=16              # High quality at QVGA; 768k VBV cap below guarantees spec compliance
-PORTABLE_VIDEO_MAXRATE="768k"      # Hard cap: Walkman AVC Baseline L1.3 decoder max 768 kbps
-PORTABLE_VIDEO_BUFSIZE="768k"      # VBV buffer = 1s (tight, strict per-second cap ≤768k)
-PORTABLE_VIDEO_FPS=30              # Walkman max 30 fps
-PORTABLE_VIDEO_REFS=1              # Baseline Profile: 1 ref frame
-PORTABLE_VIDEO_BFRAMES=0           # Baseline Profile: no B-frames
-PORTABLE_VIDEO_AUDIO_CODEC="libfdk_aac"
-PORTABLE_VIDEO_AUDIO_BITRATE="288k" # Walkman AAC-LC max 288 kbps/ch; 288k stereo, within spec, max quality
-PORTABLE_VIDEO_AUDIO_RATE=48000    # Walkman max 48 kHz
+# These are the `walkman` profile, the default. The app (settings.toml [profiles.<name>]) exports another
+# profile's values for the libraries that profile covers; every line below yields to the environment.
+# The word in the file name's brackets: "Title (Year) [SD].m4v".
+PORTABLE_VIDEO_LABEL="${PORTABLE_VIDEO_LABEL-SD}"
+# 1 = letterbox to exactly WIDTH x HEIGHT (the Walkman wants the full frame); 0 = fit inside it, no bars.
+PORTABLE_VIDEO_PAD="${PORTABLE_VIDEO_PAD-1}"
+# x264 preset ("" = the encoder's own default) and audio channels of the portable copy.
+PORTABLE_VIDEO_PRESET="${PORTABLE_VIDEO_PRESET-}"
+PORTABLE_VIDEO_AUDIO_CHANNELS="${PORTABLE_VIDEO_AUDIO_CHANNELS-2}"
+PORTABLE_VIDEO_CODEC="${PORTABLE_VIDEO_CODEC-libx264}"
+PORTABLE_VIDEO_PROFILE="${PORTABLE_VIDEO_PROFILE-baseline}"
+PORTABLE_VIDEO_LEVEL="${PORTABLE_VIDEO_LEVEL-1.3}"         # Walkman supports AVC Baseline up to Level 1.3
+PORTABLE_VIDEO_WIDTH="${PORTABLE_VIDEO_WIDTH-320}"           # Walkman max QVGA 320×240
+PORTABLE_VIDEO_HEIGHT="${PORTABLE_VIDEO_HEIGHT-240}"
+PORTABLE_VIDEO_CRF="${PORTABLE_VIDEO_CRF-16}"              # High quality at QVGA; 768k VBV cap below guarantees spec compliance
+PORTABLE_VIDEO_MAXRATE="${PORTABLE_VIDEO_MAXRATE-768k}"      # Hard cap: Walkman AVC Baseline L1.3 decoder max 768 kbps
+PORTABLE_VIDEO_BUFSIZE="${PORTABLE_VIDEO_BUFSIZE-768k}"      # VBV buffer = 1s (tight, strict per-second cap ≤768k)
+PORTABLE_VIDEO_FPS="${PORTABLE_VIDEO_FPS-30}"              # Walkman max 30 fps
+PORTABLE_VIDEO_REFS="${PORTABLE_VIDEO_REFS-1}"              # Baseline Profile: 1 ref frame
+PORTABLE_VIDEO_BFRAMES="${PORTABLE_VIDEO_BFRAMES-0}"           # Baseline Profile: no B-frames
+PORTABLE_VIDEO_AUDIO_CODEC="${PORTABLE_VIDEO_AUDIO_CODEC-libfdk_aac}"
+PORTABLE_VIDEO_AUDIO_BITRATE="${PORTABLE_VIDEO_AUDIO_BITRATE-288k}" # Walkman AAC-LC max 288 kbps/ch; 288k stereo, within spec, max quality
+PORTABLE_VIDEO_AUDIO_RATE="${PORTABLE_VIDEO_AUDIO_RATE-48000}"    # Walkman max 48 kHz
 # Whitespace-separated list of ISO 639-2 language codes to keep in portable video.
 # Leave empty to keep all tracks.
 PORTABLE_VIDEO_AUDIO_LANGS="${PORTABLE_VIDEO_AUDIO_LANGS-eng ukr rus}"
@@ -251,8 +260,8 @@ PORTABLE_VIDEO_TONEMAP_DESAT="${PORTABLE_VIDEO_TONEMAP_DESAT:-0}"
 PORTABLE_VIDEO_SIDECAR_THUMB="${PORTABLE_VIDEO_SIDECAR_THUMB:-1}"
 # Size of the sidecar thumbnail — portrait, matching typical poster art ratio.
 # Sony recommends ~240x320 for the Walkman file browser (not the video frame size).
-PORTABLE_VIDEO_SIDECAR_THUMB_WIDTH=240
-PORTABLE_VIDEO_SIDECAR_THUMB_HEIGHT=320
+PORTABLE_VIDEO_SIDECAR_THUMB_WIDTH="${PORTABLE_VIDEO_SIDECAR_THUMB_WIDTH-240}"
+PORTABLE_VIDEO_SIDECAR_THUMB_HEIGHT="${PORTABLE_VIDEO_SIDECAR_THUMB_HEIGHT-320}"
 
 # ---------------------------------------------------------------------------
 # Photos — Desktop (JPEG full quality)
@@ -279,6 +288,8 @@ TMDB_API_KEY="${TMDB_API_KEY:-}"
 # Curated TV overrides (show name + TMDB id per source folder, number and title per episode).
 # Set by [video] tv_overrides in settings.toml; empty = no overrides.
 TV_OVERRIDES_FILE="${TV_OVERRIDES_FILE-${SCRIPT_DIR}/tv-overrides.conf}"
+# 1 = the [1K]/[2K]/[4K] word of a desktop video goes by width as well as height (a 3840x1600 film is 4K).
+VIDEO_LABEL_BY_WIDTH="${VIDEO_LABEL_BY_WIDTH-1}"
 # 1 = a library video found without a title tag (its tagging never ran) gets metadata and cover on the next run.
 VIDEO_META_BACKFILL="${VIDEO_META_BACKFILL-1}"
 LASTFM_API_KEY="${LASTFM_API_KEY:-}"

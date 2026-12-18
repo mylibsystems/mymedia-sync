@@ -34,8 +34,48 @@ DEFAULTS = {
     # subfolders and the library's (music, movies, tv, photos have the same name in both).
     "folders": {"unsorted": "UNSORTED", "camera": "CAMERA", "downloads": "DOWNLOADS", "music": "MUSIC",
                 "movies": "MOVIES", "tv": "TV", "photos": "PHOTOS", "video": "VIDEO"},
-    "video": {"audio_langs": "eng ukr rus", "tv_overrides": "tv-overrides.conf", "meta_backfill": True},
+    "video": {"audio_langs": "eng ukr rus", "tv_overrides": "tv-overrides.conf", "meta_backfill": True,
+              "label_by_width": True},
+    # Which profile builds the portable copy of a movie / episode, and which names go first in that queue.
+    "portable": {"profile": "walkman", "base_profile": "walkman", "first": []},
+    # A profile = the portable video settings of one device. `libraries` = the video libraries it is used for
+    # (movies, tv; empty = both); the others are built with [portable] base_profile. Music and photos have one
+    # portable form and are not part of a profile.
+    "profiles": {
+        "walkman": {     # Sony NWZ-A720: the values config.sh has always used
+            "libraries": [], "label": "SD", "codec": "libx264", "h264_profile": "baseline", "level": "1.3",
+            "width": 320, "height": 240, "pad": True, "crf": 16, "maxrate": "768k", "bufsize": "768k", "fps": 30,
+            "refs": "1", "bframes": "0", "preset": "", "audio_codec": "libfdk_aac", "audio_bitrate": "288k",
+            "audio_rate": 48000, "audio_channels": 2, "full_range": True, "force_sdr": True,
+            "sidecar_thumb": True, "thumb_width": 240, "thumb_height": 320,
+            "tonemap": "hable", "tonemap_npl": 100, "tonemap_desat": 0,
+        },
+        "iphone6s": {    # 1334x750 screen; H.264 High, AAC-LC stereo up to 160 kbps at 48 kHz (Apple's stated limits)
+            "libraries": ["movies"], "label": "iPhone 6s", "codec": "libx264", "h264_profile": "high", "level": "4.1",
+            "width": 1334, "height": 750, "pad": False, "crf": 18, "maxrate": "10M", "bufsize": "20M", "fps": 0,
+            "refs": "", "bframes": "", "preset": "medium", "audio_codec": "libfdk_aac", "audio_bitrate": "160k",
+            "audio_rate": 48000, "audio_channels": 2, "full_range": False, "force_sdr": True,
+            "sidecar_thumb": False, "thumb_width": 240, "thumb_height": 320,
+            "tonemap": "hable", "tonemap_npl": 100, "tonemap_desat": 0,
+        },
+    },
 }
+
+# Profile key -> the worker variable it sets (config.sh holds the same names with the walkman values).
+PROFILE_ENV = {
+    "label": "PORTABLE_VIDEO_LABEL", "codec": "PORTABLE_VIDEO_CODEC", "h264_profile": "PORTABLE_VIDEO_PROFILE",
+    "level": "PORTABLE_VIDEO_LEVEL", "width": "PORTABLE_VIDEO_WIDTH", "height": "PORTABLE_VIDEO_HEIGHT",
+    "pad": "PORTABLE_VIDEO_PAD", "crf": "PORTABLE_VIDEO_CRF", "maxrate": "PORTABLE_VIDEO_MAXRATE",
+    "bufsize": "PORTABLE_VIDEO_BUFSIZE", "fps": "PORTABLE_VIDEO_FPS", "refs": "PORTABLE_VIDEO_REFS",
+    "bframes": "PORTABLE_VIDEO_BFRAMES", "preset": "PORTABLE_VIDEO_PRESET", "audio_codec": "PORTABLE_VIDEO_AUDIO_CODEC",
+    "audio_bitrate": "PORTABLE_VIDEO_AUDIO_BITRATE", "audio_rate": "PORTABLE_VIDEO_AUDIO_RATE",
+    "audio_channels": "PORTABLE_VIDEO_AUDIO_CHANNELS", "full_range": "PORTABLE_VIDEO_FULL_RANGE",
+    "force_sdr": "PORTABLE_VIDEO_FORCE_SDR", "sidecar_thumb": "PORTABLE_VIDEO_SIDECAR_THUMB",
+    "thumb_width": "PORTABLE_VIDEO_SIDECAR_THUMB_WIDTH", "thumb_height": "PORTABLE_VIDEO_SIDECAR_THUMB_HEIGHT",
+    "tonemap": "PORTABLE_VIDEO_TONEMAP_ALG", "tonemap_npl": "PORTABLE_VIDEO_TONEMAP_NPL",
+    "tonemap_desat": "PORTABLE_VIDEO_TONEMAP_DESAT",
+}
+PROFILE_LIBRARIES = ("MOVIES", "TV")     # the libraries a profile can cover
 
 
 def _parse_flat_toml(text: str) -> dict:
@@ -103,6 +143,11 @@ class Settings:
     video_audio_langs: str = "eng ukr rus"
     tv_overrides: str = "tv-overrides.conf"
     video_meta_backfill: bool = True
+    video_label_by_width: bool = True
+    portable_profile: str = "walkman"
+    portable_base_profile: str = "walkman"
+    portable_first: tuple = ()
+    profiles: dict = field(default_factory=lambda: {k: dict(v) for k, v in DEFAULTS["profiles"].items()})
     repair_enabled: bool = True
     repair_music_sources: tuple = ()
     desktop_folder: str = "LIBRARY.DESKTOP"     # under router_root; may hold a slash ("library/desktop")
@@ -182,6 +227,32 @@ class Settings:
     def n_workers(self) -> int:
         return self.workers if self.workers > 0 else max(1, os.cpu_count() or 2)
 
+    # ---- portable profiles ----------------------------------------------
+    def profile_for(self, lib: str) -> str:
+        """The profile that builds this library's portable video: the chosen one where it covers the library,
+        the base profile everywhere else."""
+        p = self.profiles.get(self.portable_profile)
+        if p is not None and lib in PROFILE_LIBRARIES:
+            libs = [str(x).upper() for x in (p.get("libraries") or [])]
+            if not libs or lib in libs:
+                return self.portable_profile
+        return self.portable_base_profile
+
+    def profile_env(self, lib: str) -> dict:
+        """The worker variables of that profile ({} for a library without portable video)."""
+        if lib not in PROFILE_LIBRARIES:
+            return {}
+        base = DEFAULTS["profiles"]["walkman"]
+        p = {**base, **self.profiles.get(self.profile_for(lib), {})}
+        out = {}
+        for key, var in PROFILE_ENV.items():
+            v = p.get(key, base[key])
+            out[var] = ("1" if v else "0") if isinstance(v, bool) else str(v)
+        return out
+
+    def portable_label(self, lib: str) -> str:
+        return self.profile_env(lib).get("PORTABLE_VIDEO_LABEL", "SD")
+
     # ---- engine (bash workers) environment ------------------------------
     def engine_env(self, extra: dict | None = None) -> dict:
         """Environment for the shell workers; points them at the same folders."""
@@ -219,6 +290,7 @@ class Settings:
             "PORTABLE_VIDEO_AUDIO_LANGS": self.video_audio_langs,
             "TV_OVERRIDES_FILE": self.tv_overrides_file,
             "VIDEO_META_BACKFILL": "1" if self.video_meta_backfill else "0",
+            "VIDEO_LABEL_BY_WIDTH": "1" if self.video_label_by_width else "0",
             "SYNC_AUTOTEE": "0",
             "MEDIASYNC_DIRS_READY": "1",          # the app creates the folders once; workers skip mkdir
             "MAX_PARALLEL_JOBS": str(self.n_workers),
@@ -251,6 +323,15 @@ def load(path: str | os.PathLike | None = None) -> Settings:
     lay = cfg.get("layout", {})
     imp = cfg.get("imports", {})
     vid = cfg.get("video", {})
+    por = cfg.get("portable", {})
+    profiles = {k: dict(v) for k, v in DEFAULTS["profiles"].items()}
+    if sf.is_file():
+        for name, vals in (_load_toml(sf).get("profiles") or {}).items():
+            if isinstance(vals, dict):
+                profiles.setdefault(str(name), {}).update(vals)      # a profile in the file adds to / changes the built-in one
+    first = por.get("first") or []
+    if isinstance(first, str):
+        first = [first]
     srcs = rep.get("music_sources") or []
     if isinstance(srcs, str):
         srcs = [srcs]
@@ -289,6 +370,11 @@ def load(path: str | os.PathLike | None = None) -> Settings:
         video_audio_langs=" ".join(str(vid.get("audio_langs", "eng ukr rus") or "").lower().split()),
         tv_overrides=str(vid.get("tv_overrides", "tv-overrides.conf") or "").strip(),
         video_meta_backfill=bool(vid.get("meta_backfill", True)),
+        video_label_by_width=bool(vid.get("label_by_width", True)),
+        portable_profile=str(por.get("profile", "walkman") or "walkman").strip(),
+        portable_base_profile=str(por.get("base_profile", "walkman") or "walkman").strip(),
+        portable_first=tuple(str(x) for x in first if str(x).strip()),
+        profiles=profiles,
         repair_enabled=bool(rep.get("enabled", True)),
         repair_music_sources=tuple(str(x) for x in srcs if str(x).strip()),
         settings_file=used,
@@ -301,6 +387,12 @@ def validate(s: Settings) -> list[str]:
     names = [s.folder(k) for k in SOURCE_TYPES]
     if len(set(n.lower() for n in names)) != len(names) or any("/" in n for n in names + [s.folder("UNSORTED")]):
         problems.append(f"[folders] every name must be one folder name, and no two alike: {sorted(names)}")
+    for what, name in (("profile", s.portable_profile), ("base_profile", s.portable_base_profile)):
+        if name not in s.profiles:
+            problems.append(f"[portable] {what} = \"{name}\" is not a profile; known: {', '.join(sorted(s.profiles))}")
+    labels = {str(p.get("label", "SD")) for p in s.profiles.values()}
+    if len(labels) != len(s.profiles) or any("/" in x or "[" in x or "]" in x or not x.strip() for x in labels):
+        problems.append("[profiles] every profile needs its own label (the word in the file name), without / [ ]")
     d, q = s.desktop_folder, s.portable_folder
     if d == q or d.startswith(q + "/") or q.startswith(d + "/"):
         problems.append(f"[paths] desktop_folder and portable_folder must be two separate folders: {d!r}, {q!r}")

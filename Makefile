@@ -31,6 +31,10 @@ MODE  ?= move
 FILE  ?=
 TIER  ?= desktop
 
+# Portable profile for this run (settings.toml [profiles.<name>]); empty = [portable] profile.
+PROFILE ?=
+PF := $(if $(strip $(PROFILE)),--profile=$(strip $(PROFILE)),)
+
 # Commit message for `make release` (Conventional Commits: feat -> minor, fix -> patch).
 MSG   ?= fix: release local changes
 
@@ -39,7 +43,7 @@ MSG   ?= fix: release local changes
 
 # ---------------------------------------------------------------------------
 run: ## Run the whole pipeline: scan/verify > ingest > backup > desktop > portable (settings.toml)
-	@python3 -m mediasync
+	@python3 -m mediasync $(PF)
 
 sync: run ## Alias for `run`
 
@@ -53,7 +57,7 @@ ingest: ## Only copy CAMERA + UNSORTED from the router to the local disk (copy o
 	@python3 -m mediasync --ingest-only
 
 test: ## Run the Python test-suite (safety, UI layout, end-to-end, audio verification)
-	@python3 -m unittest tests_py.test_safety tests_py.test_ui_layout tests_py.test_e2e tests_py.test_audio_verify tests_py.test_repair tests_py.test_counters tests_py.test_space tests_py.test_publish tests_py.test_dates tests_py.test_rotation tests_py.test_layout tests_py.test_camera_layout tests_py.test_tui_exit tests_py.test_imports tests_py.test_tv_overrides tests_py.test_loose_files tests_py.test_step_label tests_py.test_meta_backfill tests_py.test_library_folders
+	@python3 -m unittest tests_py.test_safety tests_py.test_ui_layout tests_py.test_e2e tests_py.test_audio_verify tests_py.test_repair tests_py.test_counters tests_py.test_space tests_py.test_publish tests_py.test_dates tests_py.test_rotation tests_py.test_layout tests_py.test_camera_layout tests_py.test_tui_exit tests_py.test_imports tests_py.test_tv_overrides tests_py.test_loose_files tests_py.test_step_label tests_py.test_meta_backfill tests_py.test_library_folders tests_py.test_profiles
 
 legacy-sync: ## The old bash-only pipeline (fallback)
 	@bash "$(ROOT)/sync.sh" $(MP)
@@ -118,11 +122,11 @@ downloads: ## Import the downloads / inbox stage only
 music: ## Import music only (FLAC + AAC, playlists)
 	@bash "$(ROOT)/sync.sh" music $(MP)
 
-movies: ## Import movies only
-	@bash "$(ROOT)/sync.sh" movies $(MP)
+movies: ## Movies only: inbox, desktop and portable copies [PROFILE=iphone6s]
+	@python3 -m mediasync movies $(PF)
 
-tv: ## Import TV shows only
-	@bash "$(ROOT)/sync.sh" tv $(MP)
+tv: ## TV shows only: inbox, desktop and portable copies [PROFILE=iphone6s]
+	@python3 -m mediasync tv $(PF)
 
 photos: ## Import photos only
 	@bash "$(ROOT)/sync.sh" photos $(MP)

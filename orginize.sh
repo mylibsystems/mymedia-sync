@@ -1167,7 +1167,7 @@ orginizeByVideoMeta() {
 
     # res suffixes — desktop uses source resolution, portable is always downscaled to SD
     local desk_suffix=" [${VIDEO_RES_LABEL:-SD}]"
-    local port_suffix=" [SD]"
+    local port_suffix=" [${PORTABLE_VIDEO_LABEL:-SD}]"
 
     local desktop_rel portable_rel
 

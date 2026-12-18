@@ -49,7 +49,7 @@ portablize_one_video() {
     # Desktop names carry a resolution suffix, e.g. "Title (Year) [4K]".
     # Portable is always the SD variant: replace the trailing " [label]" with " [SD]".
     base="$(printf '%s' "$stem" | sed -E 's/ \[[^][]*\]$//')"
-    pbase="${base} [SD]"
+    pbase="${base} [${PORTABLE_VIDEO_LABEL:-SD}]"
     portable_file="${portable_dir}/${pbase}.m4v"
 
     if [[ "${SKIP_IF_EXISTS:-1}" == "1" ]] && media_file_valid "$portable_file"; then

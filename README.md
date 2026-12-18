@@ -52,6 +52,17 @@ and releases the run lock.
   before it is tagged (the router dropped off the network on 15 Dec 2026), the next run finds the library copy
   without a title and adds the metadata and cover instead of only skipping it. The NOW panel says
   `verifying copy` and `copying streams` for ffmpeg's checks and remuxes, and `encoding` only for a real encode.
+* **Portable profiles (`[portable]`, `[profiles.<name>]`).** The portable copy of a movie / episode is built for
+  a device: `walkman` (320x240 H.264 Baseline, `Title (Year) [SD].m4v`, the settings used until 17 Dec 2026) or
+  `iphone6s` (H.264 High fitted inside 1334x750, HDR converted to normal colours, AAC stereo 160 kbps,
+  `Title (Year) [iPhone 6s].m4v`). `[portable] profile` names the one a run uses; a profile lists the libraries it
+  is for (`iphone6s`: movies) and every other video library is built with `base_profile`. Copies of different
+  profiles sit side by side in the same portable folder and none is ever removed or replaced by another. Music
+  and photos have one portable form. `make movies PROFILE=iphone6s` (`python3 -m mediasync movies
+  --profile=iphone6s`) runs the movies alone: their inbox folder, desktop and portable copies, nothing else;
+  `make tv` likewise. `[portable] first` puts names holding a given word at the head of the queue.
+* **Resolution word by width (`[video] label_by_width`, on).** A 3840x1600 film is `[4K]`, not `[2K]`; applies
+  to new imports, names in the library stay.
 * **TV overrides (`tv-overrides.conf`).** For a show the automatic lookup cannot name or number, one line maps
   the source folder to the show (`show|<folder>|<show name>|<TMDB id>|<poster>`) and one line per episode gives
   its number and title (`episode|<show>|<SxxEyy or source file name>|<season>|<episode>|<title>|<year>`). A

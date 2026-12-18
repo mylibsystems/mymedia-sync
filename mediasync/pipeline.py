@@ -105,6 +105,7 @@ class Pipeline:
         self.combined_music_ctx: dict[str, str] = {}
         self.music_touched = False
         self.ingest_only = False
+        self.only: set = set()      # {"MOVIES"} / {"TV"}: a run for these video libraries alone (cli: movies, tv)
         self.space: SpaceWatch | None = None
         self.disk_full = False
         self._full_lock = threading.Lock()
@@ -173,6 +174,7 @@ class Pipeline:
                 self._make_folders()
                 self._import_engine_index()
                 names = ("scan", "ingest") if self.ingest_only else \
+                    ("scan", "desktop", "portable", "finalize") if self.only else \
                     ("scan", "ingest", "backup", "rotate", "repair", "desktop", "portable", "finalize")
                 for name in names:
                     if self.stop.is_set():
@@ -236,7 +238,7 @@ class Pipeline:
             return
         # ingest plan (router listing)
         st.message = "Planning ingest from the router…"
-        self.ingest_tasks, notes = native.plan_ingest(ctx, self.stop)
+        self.ingest_tasks, notes = ([], []) if self.only else native.plan_ingest(ctx, self.stop)
         for n in notes:
             self.log.info("scan", n)
         ing_bytes = sum(t.size for t in self.ingest_tasks)
@@ -255,7 +257,7 @@ class Pipeline:
         todo_desktop = [c for c in self.cam_items if c.d_state not in ("ok", "unrecoverable")]
         # portable (all libraries)
         port = self.plan_portable(self.inv, scan_phase=True)
-        backup_tasks = native.plan_backup(ctx, self.inv)
+        backup_tasks = [] if self.only else native.plan_backup(ctx, self.inv)
         combined = self.plan_combined(self.inv, dry=True)
         # files that will only arrive through the ingest still need backup / desktop / portable
         in_cam = in_cam_media = in_comb = 0
@@ -327,6 +329,8 @@ class Pipeline:
     # ---------------------------------------------------------------- camera
     def plan_camera(self, inv: Inventory, *, scan_phase: bool = False) -> list[CamItem]:
         ctx, st = self.ctx, self.st
+        if getattr(self, "only", None):
+            return []               # a movies / tv run leaves the camera archive and the photo library alone
         dates = ctx.state.load_dates()
         built = ctx.state.load_built()
         items: list[CamItem] = []
@@ -427,6 +431,8 @@ class Pipeline:
         blocked = 0
         by_lib: dict[str, dict] = {}
         for lib in ("PHOTOS", "MUSIC", "MOVIES", "TV"):
+            if getattr(self, "only", None) and lib not in self.only:
+                continue
             desk = inv.desktop.get(lib, {})
             port = inv.portable.get(lib, {})
             entries = []
@@ -434,7 +440,7 @@ class Pipeline:
                 kind = self._output_kind(lib, rel)
                 if not kind:
                     continue
-                prel = portable_rel(lib, rel)
+                prel = portable_rel(lib, rel, self.s.portable_label(lib))
                 entries.append((rel, size, mt, kind, prel))
             # 1) existing portable copies
             checks = []
@@ -495,6 +501,8 @@ class Pipeline:
         """UNSORTED music/movies/tv/photos/downloads: one worker builds desktop then portable."""
         tasks: list[Task] = []
         for kind, lib in SOURCE_STAGES:
+            if getattr(self, "only", None) and lib not in self.only:
+                continue
             rows = inv.unsorted.get(kind, [])
             by_top: dict[str, list] = {}
             for rel, size, mt in rows:
@@ -722,7 +730,7 @@ class Pipeline:
             for t in ts:
                 lib = t.meta["lib"]
                 t.argv = [script("orginize.sh"), t.src, t.meta["top"], str(self.s.desktop(lib)), t.meta["srcdir"]]
-                t.env = self.s.engine_env(env_extra)
+                t.env = self.s.engine_env({**env_extra, **self.s.profile_env(lib)})
 
     def _album_context(self, srcdir: str, ctxdir: str) -> None:
         t = Task(self.ctx.next_id(), "desktop", "audio", f"album context: {os.path.basename(srcdir)}", srcdir, 0,
@@ -910,14 +918,16 @@ class Pipeline:
             tasks.append(Task(self.ctx.next_id(), "portable", "video" if kind == "video" else kind, os.path.basename(rel), dfile,
                               it["size"],
                               argv=[script("portablize.sh"), "one", wkind, dfile, str(self.s.desktop(lib)), str(self.s.portable(lib))],
-                              env=self.s.engine_env(),
+                              env=self.s.engine_env(self.s.profile_env(lib)),
                               meta={"portable": True, "expected": pfile, "lib": lib,
                                     "remove_first": [pfile] if it["reason"].startswith("damaged") else [],
                                     "reason": it["reason"]}))
         for b in plan["blocked"]:
             self.log.warn("portable", f"cannot derive: desktop copy is damaged ({b.get('desktop_detail', '')})",
                           str(self.s.desktop(b["lib"]) / b["rel"]))
-        tasks.sort(key=lambda t: (0 if t.kind == "video" else 1, -t.size))
+        first = [x.lower() for x in self.s.portable_first]
+        tasks.sort(key=lambda t: (0 if t.kind == "video" else 1,
+                                  0 if any(x in t.src.lower() for x in first) else 1, -t.size))
         st.begin_phase("portable", len(tasks), "deriving the portable library from the desktop one")
         self.log.info("portable", f"{len(tasks)} outputs to derive ({len(plan['blocked'])} blocked by damaged desktop files)")
         if not tasks:
@@ -1036,6 +1046,8 @@ class Pipeline:
         camera original to be rebuilt from, so nothing else in the confirmation would mention them."""
         out = []
         for lib in ("MUSIC", "MOVIES", "TV"):
+            if getattr(self, "only", None) and lib not in self.only:
+                continue
             checks = []
             for rel, (size, mt) in inv.desktop.get(lib, {}).items():
                 kind = self._output_kind(lib, rel)
@@ -1059,13 +1071,13 @@ class Pipeline:
         unrec = [c for c in items if c.d_state == "unrecoverable"]
         port = self.plan_portable(inv)
         undated = 0
-        lines = [
+        lines = [] if getattr(self, "only", None) else [
             f"camera archive: {len(items):,} media files → {len({c.out_rel or c.plain_rel for c in items}):,} library "
             f"photo/video files (a RAW and its JPEG share one output)",
             f"desktop confirmed: {len(items) - len(bad) - len(unrec):,}   not complete: {len(bad):,}"
             + (f"   unrecoverable originals: {len(unrec):,}" if unrec else ""),
-            f"portable confirmed: {port['ok']:,}   not complete: {len(port['todo']) + len(port['blocked']):,}",
         ]
+        lines.append(f"portable confirmed: {port['ok']:,}   not complete: {len(port['todo']) + len(port['blocked']):,}")
         left = sum(len(v) for k, v in inv.unsorted.items() if k != "CAMERA")
         lines.append(f"inbox: {sum(len(v) for v in inv.unsorted.values()):,} file(s) left")
         for c in bad[:200]:

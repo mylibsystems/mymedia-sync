@@ -124,3 +124,54 @@ tv_overrides = "tv-overrides.conf"
 # A library movie / episode found without a title tag (a run died before tagging it) gets its
 # metadata and cover on the next run that meets its source.
 meta_backfill = true
+# The [1K] / [2K] / [4K] word in a desktop movie / episode name goes by the picture's width as well as its height
+# (a 3840x1600 film is [4K]); false = height alone, as before 17 Dec 2026. Names already in the library stay.
+label_by_width = true
+
+[portable]
+# The profile that builds the portable copy of a movie / episode: the device it is made for. A profile is used for
+# the libraries it lists; every other video library is built with base_profile. `make movies PROFILE=<name>` (or
+# `python3 -m mediasync movies --profile=<name>`) chooses another one for a single run.
+# A copy made by one profile is never removed or replaced by another: each profile has its own word in the file
+# name ("Title (Year) [SD].m4v", "Title (Year) [iPhone 6s].m4v"), side by side in the same portable folder.
+# Music and photos have one portable form and are not part of a profile.
+profile      = "iphone6s"
+base_profile = "walkman"
+# Names holding one of these words are built first in the portable queue (the rest: largest first).
+first = ["SpongeBob"]
+
+[profiles.walkman]
+# Sony NWZ-A720, the settings every portable video had until 17 Dec 2026: 320x240 letterboxed, H.264 Baseline
+# level 1.3 capped at 768 kbps, 30 fps, AAC stereo 288 kbps, full-range picture, a thumbnail next to each file.
+libraries = []          # [] = every video library (movies, tv)
+label     = "SD"
+
+[profiles.iphone6s]
+# iPhone 6s (1334x750 screen). Apple's stated limits for it: H.264 High Profile, AAC-LC up to 160 kbps, 48 kHz,
+# stereo. The picture is fitted inside the screen's own size (never enlarged, no black bars added), an HDR source
+# is converted to normal colours, the source's frame rate is kept.
+libraries     = ["movies"]   # only movies for now; add "tv" for the episodes
+label         = "iPhone 6s"
+codec         = "libx264"
+h264_profile  = "high"
+level         = "4.1"
+width         = 1334
+height        = 750
+pad           = false        # true = add bars up to exactly width x height
+crf           = 18           # quality: lower = better and larger
+preset        = "medium"     # x264 speed/size trade: slow = ~40% longer for a slightly smaller file
+maxrate       = "10M"
+bufsize       = "20M"
+fps           = 0            # 0 = as the source
+refs          = ""           # "" = the encoder decides
+bframes       = ""
+audio_codec    = "libfdk_aac"
+audio_bitrate  = "160k"
+audio_rate     = 48000
+audio_channels = 2
+full_range    = false        # true only for players that expect 0-255 video (the Walkman)
+force_sdr     = true
+tonemap       = "hable"      # HDR -> SDR curve: hable, mobius, reinhard ...
+tonemap_npl   = 100
+tonemap_desat = 0
+sidecar_thumb = false        # a <name>.jpg next to the file (the Walkman's file browser needs it)

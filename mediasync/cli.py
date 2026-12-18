@@ -49,12 +49,19 @@ def main(argv=None) -> int:
     ap.add_argument("--verify", action="store_true", help="deep-check every output again (ignore the cache)")
     ap.add_argument("--ingest-only", action="store_true",
                     help="only copy CAMERA/UNSORTED from the router to the local disk (no library work)")
+    ap.add_argument("libraries", nargs="*", choices=["movies", "tv"], metavar="movies|tv",
+                    help="work on these video libraries only: their inbox folder, desktop and portable copies "
+                         "(no ingest, no camera archive, no music, no photos)")
+    ap.add_argument("--profile", "-profile", help="portable profile for this run (settings.toml [profiles.<name>]; "
+                                                  "default: [portable] profile)")
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
 
     s = config.load(args.settings)
     if args.verify:
         s.deep_verify = True
+    if args.profile:
+        s.portable_profile = args.profile.strip()
     problems = config.validate(s)
     if problems:
         for p in problems:
@@ -78,7 +85,10 @@ def main(argv=None) -> int:
     ctx = Ctx(s, status, log, state, build_guard(s), stop)
     pipe = Pipeline(ctx)
     pipe.ingest_only = args.ingest_only
+    pipe.only = {x.upper() for x in args.libraries}
     log.info("start", f"mediasync {__version__}  local_root={s.local_root}  router_root={s.router_root}  dry_run={args.dry_run}")
+    log.info("start", "portable video profile: " + ", ".join(f"{lib.lower()} = {s.profile_for(lib)}" for lib in config.PROFILE_LIBRARIES)
+             + (f"   only: {' '.join(sorted(x.lower() for x in pipe.only))}" if pipe.only else ""))
 
     def target():
         if args.dry_run:
