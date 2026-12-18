@@ -150,7 +150,7 @@ label     = "SD"
 # iPhone 6s (1334x750 screen). Apple's stated limits for it: H.264 High Profile, AAC-LC up to 160 kbps, 48 kHz,
 # stereo. The picture is fitted inside the screen's own size (never enlarged, no black bars added), an HDR source
 # is converted to normal colours, the source's frame rate is kept.
-libraries     = ["movies"]   # only movies for now; add "tv" for the episodes
+libraries     = ["movies", "tv"]   # movies and TV episodes (17 Dec 2026); [] = the same
 label         = "iPhone 6s"
 codec         = "libx264"
 h264_profile  = "high"

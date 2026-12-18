@@ -56,7 +56,7 @@ and releases the run lock.
   a device: `walkman` (320x240 H.264 Baseline, `Title (Year) [SD].m4v`, the settings used until 17 Dec 2026) or
   `iphone6s` (H.264 High fitted inside 1334x750, HDR converted to normal colours, AAC stereo 160 kbps,
   `Title (Year) [iPhone 6s].m4v`). `[portable] profile` names the one a run uses; a profile lists the libraries it
-  is for (`iphone6s`: movies) and every other video library is built with `base_profile`. Copies of different
+  is for (`iphone6s`: movies and tv) and every other video library is built with `base_profile`. Copies of different
   profiles sit side by side in the same portable folder and none is ever removed or replaced by another. Music
   and photos have one portable form. `make movies PROFILE=iphone6s` (`python3 -m mediasync movies
   --profile=iphone6s`) runs the movies alone: their inbox folder, desktop and portable copies, nothing else;
