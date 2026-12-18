@@ -1,3 +1,9 @@
+## v1.6.0 (2026-12-18)
+
+### Feat
+
+- the iphone6s profile covers TV episodes as well as movies
+
 ## v1.5.0 (2026-12-18)
 
 ### Feat
