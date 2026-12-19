@@ -1,3 +1,9 @@
+## v1.8.0 (2026-12-19)
+
+### Feat
+
+- a run and its encoders can yield CPU and disk ([run] nice, io_idle)
+
 ## v1.7.0 (2026-12-18)
 
 ### Feat

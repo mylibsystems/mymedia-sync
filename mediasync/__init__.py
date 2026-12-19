@@ -7,4 +7,4 @@ unchanged. This package decides what has to run, verifies every result, keeps
 the camera archive protected and shows the progress.
 """
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
