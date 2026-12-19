@@ -57,7 +57,7 @@ ingest: ## Only copy CAMERA + UNSORTED from the router to the local disk (copy o
 	@python3 -m mediasync --ingest-only
 
 test: ## Run the Python test-suite (safety, UI layout, end-to-end, audio verification)
-	@python3 -m unittest tests_py.test_safety tests_py.test_ui_layout tests_py.test_e2e tests_py.test_audio_verify tests_py.test_repair tests_py.test_counters tests_py.test_space tests_py.test_publish tests_py.test_dates tests_py.test_rotation tests_py.test_layout tests_py.test_camera_layout tests_py.test_tui_exit tests_py.test_imports tests_py.test_tv_overrides tests_py.test_loose_files tests_py.test_step_label tests_py.test_meta_backfill tests_py.test_library_folders tests_py.test_profiles
+	@python3 -m unittest tests_py.test_safety tests_py.test_ui_layout tests_py.test_e2e tests_py.test_audio_verify tests_py.test_repair tests_py.test_counters tests_py.test_space tests_py.test_publish tests_py.test_dates tests_py.test_rotation tests_py.test_layout tests_py.test_camera_layout tests_py.test_tui_exit tests_py.test_imports tests_py.test_tv_overrides tests_py.test_loose_files tests_py.test_step_label tests_py.test_meta_backfill tests_py.test_library_folders tests_py.test_profiles tests_py.test_priority
 
 legacy-sync: ## The old bash-only pipeline (fallback)
 	@bash "$(ROOT)/sync.sh" $(MP)

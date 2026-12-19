@@ -52,6 +52,8 @@ and releases the run lock.
   before it is tagged (the router dropped off the network on 15 Dec 2026), the next run finds the library copy
   without a title and adds the metadata and cover instead of only skipping it. The NOW panel says
   `verifying copy` and `copying streams` for ffmpeg's checks and remuxes, and `encoding` only for a real encode.
+* **Low priority (`[run] nice`, `io_idle`).** A run and its encoders yield the CPU and the disk to everything
+  else on the machine (`nice = 19`, `io_idle = true` on the laptop; `0` / `false` = normal priority).
 * **Portable profiles (`[portable]`, `[profiles.<name>]`).** The portable copy of a movie / episode is built for
   a device: `walkman` (320x240 H.264 Baseline, `Title (Year) [SD].m4v`, the settings used until 17 Dec 2026) or
   `iphone6s` (H.264 High fitted inside 1334x750, HDR converted to normal colours, AAC stereo 160 kbps,

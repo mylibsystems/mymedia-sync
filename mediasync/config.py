@@ -22,7 +22,7 @@ DEFAULTS = {
     "paths": {"local_root": "", "router_root": "/mnt/router-smb",
               "desktop_folder": "LIBRARY.DESKTOP", "portable_folder": "LIBRARY.PORTABLE"},
     "ingest": {"enabled": True, "from_root": "", "verify": True, "streams": 3},
-    "run": {"workers": 0, "video_workers": 2, "retry": 1, "deep_verify": False},
+    "run": {"workers": 0, "video_workers": 2, "retry": 1, "deep_verify": False, "nice": 0, "io_idle": False},
     "safety": {"allow_router_inputs": False, "min_free_gb": 2, "atomic_publish": True, "source_delete_check": "full"},
     "repair": {"enabled": True, "music_sources": []},
     "rotation": {"apply": True, "keep_originals": True, "refresh_thumbnails": True,
@@ -144,6 +144,8 @@ class Settings:
     tv_overrides: str = "tv-overrides.conf"
     video_meta_backfill: bool = True
     video_label_by_width: bool = True
+    run_nice: int = 0
+    run_io_idle: bool = False
     portable_profile: str = "walkman"
     portable_base_profile: str = "walkman"
     portable_first: tuple = ()
@@ -353,6 +355,8 @@ def load(path: str | os.PathLike | None = None) -> Settings:
         video_workers=max(1, int(run.get("video_workers", 2))),
         retry=max(0, int(run.get("retry", 1))),
         deep_verify=bool(run.get("deep_verify", False)),
+        run_nice=max(0, min(19, int(run.get("nice", 0) or 0))),
+        run_io_idle=bool(run.get("io_idle", False)),
         allow_router_inputs=bool(saf.get("allow_router_inputs", False)),
         min_free_gb=float(saf.get("min_free_gb", 2)),
         atomic_publish=bool(saf.get("atomic_publish", True)),

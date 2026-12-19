@@ -41,6 +41,25 @@ def install_stop_signals(status, request_stop) -> None:
     signal.signal(signal.SIGHUP, on_signal)
 
 
+def lower_priority(nice: int, io_idle: bool) -> int:
+    """Run this process, and every worker it starts, behind the rest of the machine: CPU niceness raised to
+    `nice` (0 = leave it) and, with io_idle, disk work only when nothing else wants the disk. Returns the
+    niceness in effect. Never fails a run: a system that refuses is left as it is."""
+    try:
+        cur = os.nice(0)
+        if nice > cur:
+            cur = os.nice(nice - cur)
+    except OSError:
+        cur = 0
+    if io_idle:
+        try:
+            import subprocess
+            subprocess.run(["ionice", "-c", "3", "-p", str(os.getpid())], capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return cur
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="mediasync", description="MyMedia sync: ingest → backup → desktop → portable")
     ap.add_argument("--settings", help="path to settings.toml")
@@ -86,6 +105,9 @@ def main(argv=None) -> int:
     pipe = Pipeline(ctx)
     pipe.ingest_only = args.ingest_only
     pipe.only = {x.upper() for x in args.libraries}
+    if s.run_nice or s.run_io_idle:
+        log.info("start", f"priority: nice {lower_priority(s.run_nice, s.run_io_idle)}"
+                          + (", disk idle" if s.run_io_idle else ""))
     log.info("start", f"mediasync {__version__}  local_root={s.local_root}  router_root={s.router_root}  dry_run={args.dry_run}")
     log.info("start", "portable video profile: " + ", ".join(f"{lib.lower()} = {s.profile_for(lib)}" for lib in config.PROFILE_LIBRARIES)
              + (f"   only: {' '.join(sorted(x.lower() for x in pipe.only))}" if pipe.only else ""))
