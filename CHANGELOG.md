@@ -1,3 +1,9 @@
+## v1.9.0 (2026-12-22)
+
+### Feat
+
+- portable file labels are the device names, [walkman] and [iphone6]
+
 ## v1.8.0 (2026-12-19)
 
 ### Feat
