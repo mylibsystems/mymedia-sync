@@ -33,7 +33,7 @@ class Walkman(unittest.TestCase):
     def test_default_profile_is_walkman_everywhere(self):
         s = settings()
         self.assertEqual((s.profile_for("MOVIES"), s.profile_for("TV")), ("walkman", "walkman"))
-        self.assertEqual(s.portable_label("MOVIES"), "SD")
+        self.assertEqual(s.portable_label("MOVIES"), "walkman")
         self.assertEqual(config.validate(s)[:0], [])
 
     def test_walkman_values_are_the_workers_own_defaults(self):
@@ -54,7 +54,7 @@ class Iphone(unittest.TestCase):
 
     def test_covers_movies_only(self):
         self.assertEqual((self.s.profile_for("MOVIES"), self.s.profile_for("TV")), ("iphone6s", "walkman"))
-        self.assertEqual((self.s.portable_label("MOVIES"), self.s.portable_label("TV")), ("iPhone 6s", "SD"))
+        self.assertEqual((self.s.portable_label("MOVIES"), self.s.portable_label("TV")), ("iphone6", "walkman"))
 
     def test_values(self):
         e = self.s.profile_env("MOVIES")
@@ -75,7 +75,7 @@ class Iphone(unittest.TestCase):
     def test_workers_take_the_profile(self):
         out = bash('echo "$PORTABLE_VIDEO_LABEL|$PORTABLE_VIDEO_WIDTH|$PORTABLE_VIDEO_PROFILE"; _portable_scale_filter 1334 750',
                    self.s.profile_env("MOVIES"))
-        self.assertEqual(out.splitlines()[0], "iPhone 6s|1334|high")
+        self.assertEqual(out.splitlines()[0], "iphone6|1334|high")
         self.assertNotIn("pad=", out.splitlines()[1])
         self.assertIn("force_divisible_by=2", out.splitlines()[1])
 
@@ -85,9 +85,9 @@ class Iphone(unittest.TestCase):
 
 class Names(unittest.TestCase):
     def test_label_in_the_name(self):
-        self.assertEqual(portable_rel("MOVIES", "A (2020)/A (2020) [4K].m4v"), "A (2020)/A (2020) [SD].m4v")
-        self.assertEqual(portable_rel("MOVIES", "A (2020)/A (2020) [4K].m4v", "iPhone 6s"), "A (2020)/A (2020) [iPhone 6s].m4v")
-        self.assertEqual(portable_rel("MUSIC", "a/b.flac", "iPhone 6s"), "a/b.m4a")
+        self.assertEqual(portable_rel("MOVIES", "A (2020)/A (2020) [4K].m4v"), "A (2020)/A (2020) [walkman].m4v")
+        self.assertEqual(portable_rel("MOVIES", "A (2020)/A (2020) [4K].m4v", "iphone6"), "A (2020)/A (2020) [iphone6].m4v")
+        self.assertEqual(portable_rel("MUSIC", "a/b.flac", "iphone6"), "a/b.m4a")
 
 
 class Plan(unittest.TestCase):
@@ -101,7 +101,7 @@ class Plan(unittest.TestCase):
         inv = Inventory()
         inv.desktop = {"MOVIES": {"A (2020)/A (2020) [4K].m4v": (10, 1)}, "TV": {"S/S01E01 - x [1K].m4v": (10, 1)},
                        "MUSIC": {}, "PHOTOS": {}}
-        inv.portable = {"MOVIES": {"A (2020)/A (2020) [SD].m4v": (5, 1)}, "TV": {"S/S01E01 - x [SD].m4v": (5, 1)},
+        inv.portable = {"MOVIES": {"A (2020)/A (2020) [walkman].m4v": (5, 1)}, "TV": {"S/S01E01 - x [walkman].m4v": (5, 1)},
                         "MUSIC": {}, "PHOTOS": {}}
         return Pipeline.plan_portable(p, inv)
 
@@ -110,7 +110,7 @@ class Plan(unittest.TestCase):
 
     def test_iphone_run_adds_the_movie_copy_only(self):
         todo = self.plan(settings('[portable]\nprofile = "iphone6s"\n'))["todo"]
-        self.assertEqual([(t["lib"], t["prel"]) for t in todo], [("MOVIES", "A (2020)/A (2020) [iPhone 6s].m4v")])
+        self.assertEqual([(t["lib"], t["prel"]) for t in todo], [("MOVIES", "A (2020)/A (2020) [iphone6].m4v")])
 
     def test_movies_only_run_leaves_tv_out(self):
         s = settings('[portable]\nprofile = "iphone6s"\n[profiles.iphone6s]\nlibraries = []\n')

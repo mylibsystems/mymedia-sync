@@ -210,8 +210,8 @@ DESKTOP_VIDEO_AUDIO_RATE=48000
 # ---------------------------------------------------------------------------
 # These are the `walkman` profile, the default. The app (settings.toml [profiles.<name>]) exports another
 # profile's values for the libraries that profile covers; every line below yields to the environment.
-# The word in the file name's brackets: "Title (Year) [SD].m4v".
-PORTABLE_VIDEO_LABEL="${PORTABLE_VIDEO_LABEL-SD}"
+# The word in the file name's brackets: "Title (Year) [walkman].m4v".
+PORTABLE_VIDEO_LABEL="${PORTABLE_VIDEO_LABEL-walkman}"
 # 1 = letterbox to exactly WIDTH x HEIGHT (the Walkman wants the full frame); 0 = fit inside it, no bars.
 PORTABLE_VIDEO_PAD="${PORTABLE_VIDEO_PAD-1}"
 # x264 preset ("" = the encoder's own default) and audio channels of the portable copy.

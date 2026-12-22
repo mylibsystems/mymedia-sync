@@ -219,7 +219,7 @@ def is_output_media(rel: str) -> str | None:
     return None
 
 
-def portable_rel(lib: str, desktop_rel: str, label: str = "SD") -> str:
+def portable_rel(lib: str, desktop_rel: str, label: str = "walkman") -> str:
     """Expected portable path for a desktop file (mirrors portablize.sh). `label` is the word the profile
     of that library puts in the brackets of a movie / episode name."""
     d, name = os.path.split(desktop_rel)

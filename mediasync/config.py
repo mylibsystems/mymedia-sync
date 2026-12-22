@@ -43,7 +43,7 @@ DEFAULTS = {
     # portable form and are not part of a profile.
     "profiles": {
         "walkman": {     # Sony NWZ-A720: the values config.sh has always used
-            "libraries": [], "label": "SD", "codec": "libx264", "h264_profile": "baseline", "level": "1.3",
+            "libraries": [], "label": "walkman", "codec": "libx264", "h264_profile": "baseline", "level": "1.3",
             "width": 320, "height": 240, "pad": True, "crf": 16, "maxrate": "768k", "bufsize": "768k", "fps": 30,
             "refs": "1", "bframes": "0", "preset": "", "audio_codec": "libfdk_aac", "audio_bitrate": "288k",
             "audio_rate": 48000, "audio_channels": 2, "full_range": True, "force_sdr": True,
@@ -51,7 +51,7 @@ DEFAULTS = {
             "tonemap": "hable", "tonemap_npl": 100, "tonemap_desat": 0,
         },
         "iphone6s": {    # 1334x750 screen; H.264 High, AAC-LC stereo up to 160 kbps at 48 kHz (Apple's stated limits)
-            "libraries": ["movies"], "label": "iPhone 6s", "codec": "libx264", "h264_profile": "high", "level": "4.1",
+            "libraries": ["movies"], "label": "iphone6", "codec": "libx264", "h264_profile": "high", "level": "4.1",
             "width": 1334, "height": 750, "pad": False, "crf": 18, "maxrate": "10M", "bufsize": "20M", "fps": 0,
             "refs": "", "bframes": "", "preset": "medium", "audio_codec": "libfdk_aac", "audio_bitrate": "160k",
             "audio_rate": 48000, "audio_channels": 2, "full_range": False, "force_sdr": True,
@@ -253,7 +253,7 @@ class Settings:
         return out
 
     def portable_label(self, lib: str) -> str:
-        return self.profile_env(lib).get("PORTABLE_VIDEO_LABEL", "SD")
+        return self.profile_env(lib).get("PORTABLE_VIDEO_LABEL", DEFAULTS["profiles"]["walkman"]["label"])
 
     # ---- engine (bash workers) environment ------------------------------
     def engine_env(self, extra: dict | None = None) -> dict:
@@ -394,7 +394,7 @@ def validate(s: Settings) -> list[str]:
     for what, name in (("profile", s.portable_profile), ("base_profile", s.portable_base_profile)):
         if name not in s.profiles:
             problems.append(f"[portable] {what} = \"{name}\" is not a profile; known: {', '.join(sorted(s.profiles))}")
-    labels = {str(p.get("label", "SD")) for p in s.profiles.values()}
+    labels = {str(p.get("label", DEFAULTS["profiles"]["walkman"]["label"])) for p in s.profiles.values()}
     if len(labels) != len(s.profiles) or any("/" in x or "[" in x or "]" in x or not x.strip() for x in labels):
         problems.append("[profiles] every profile needs its own label (the word in the file name), without / [ ]")
     d, q = s.desktop_folder, s.portable_folder
