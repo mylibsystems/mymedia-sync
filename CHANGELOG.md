@@ -1,3 +1,9 @@
+## v1.10.0 (2026-12-22)
+
+### Feat
+
+- the iPhone profile is named iphone6, as its file label
+
 ## v1.9.0 (2026-12-22)
 
 ### Feat
