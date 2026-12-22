@@ -43,17 +43,17 @@ class Walkman(unittest.TestCase):
         self.assertEqual(got, env)
 
     def test_music_and_photos_have_no_profile(self):
-        s = settings('[portable]\nprofile = "iphone6s"\n')
+        s = settings('[portable]\nprofile = "iphone6"\n')
         self.assertEqual(s.profile_env("MUSIC"), {})
         self.assertEqual(s.profile_env("PHOTOS"), {})
 
 
 class Iphone(unittest.TestCase):
     def setUp(self):
-        self.s = settings('[portable]\nprofile = "iphone6s"\n')
+        self.s = settings('[portable]\nprofile = "iphone6"\n')
 
     def test_covers_movies_only(self):
-        self.assertEqual((self.s.profile_for("MOVIES"), self.s.profile_for("TV")), ("iphone6s", "walkman"))
+        self.assertEqual((self.s.profile_for("MOVIES"), self.s.profile_for("TV")), ("iphone6", "walkman"))
         self.assertEqual((self.s.portable_label("MOVIES"), self.s.portable_label("TV")), ("iphone6", "walkman"))
 
     def test_values(self):
@@ -63,8 +63,8 @@ class Iphone(unittest.TestCase):
         self.assertEqual((e["PORTABLE_VIDEO_AUDIO_BITRATE"], e["PORTABLE_VIDEO_AUDIO_CHANNELS"]), ("160k", "2"))
 
     def test_file_changes_one_value_and_adds_a_library(self):
-        s = settings('[portable]\nprofile = "iphone6s"\n[profiles.iphone6s]\nlibraries = ["movies", "tv"]\ncrf = 20\n')
-        self.assertEqual(s.profile_for("TV"), "iphone6s")
+        s = settings('[portable]\nprofile = "iphone6"\n[profiles.iphone6]\nlibraries = ["movies", "tv"]\ncrf = 20\n')
+        self.assertEqual(s.profile_for("TV"), "iphone6")
         self.assertEqual(s.profile_env("TV")["PORTABLE_VIDEO_CRF"], "20")
         self.assertEqual(s.profile_env("TV")["PORTABLE_VIDEO_WIDTH"], "1334")
 
@@ -109,11 +109,11 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.plan(settings())["todo"], [])
 
     def test_iphone_run_adds_the_movie_copy_only(self):
-        todo = self.plan(settings('[portable]\nprofile = "iphone6s"\n'))["todo"]
+        todo = self.plan(settings('[portable]\nprofile = "iphone6"\n'))["todo"]
         self.assertEqual([(t["lib"], t["prel"]) for t in todo], [("MOVIES", "A (2020)/A (2020) [iphone6].m4v")])
 
     def test_movies_only_run_leaves_tv_out(self):
-        s = settings('[portable]\nprofile = "iphone6s"\n[profiles.iphone6s]\nlibraries = []\n')
+        s = settings('[portable]\nprofile = "iphone6"\n[profiles.iphone6]\nlibraries = []\n')
         self.assertEqual(sorted(t["lib"] for t in self.plan(s)["todo"]), ["MOVIES", "TV"])
         self.assertEqual([t["lib"] for t in self.plan(s, only={"MOVIES"})["todo"]], ["MOVIES"])
 

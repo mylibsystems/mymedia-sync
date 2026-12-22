@@ -140,7 +140,7 @@ label_by_width = true
 # A copy made by one profile is never removed or replaced by another: each profile has its own word in the file
 # name ("Title (Year) [walkman].m4v", "Title (Year) [iphone6].m4v"), side by side in the same portable folder.
 # Music and photos have one portable form and are not part of a profile.
-profile      = "iphone6s"
+profile      = "iphone6"
 base_profile = "walkman"
 # Names holding one of these words are built first in the portable queue (the rest: largest first).
 first = ["SpongeBob"]
@@ -151,7 +151,7 @@ first = ["SpongeBob"]
 libraries = []          # [] = every video library (movies, tv)
 label     = "walkman"   # the word in the file name (22 Dec 2026; was "SD")
 
-[profiles.iphone6s]
+[profiles.iphone6]
 # iPhone 6s (1334x750 screen). Apple's stated limits for it: H.264 High Profile, AAC-LC up to 160 kbps, 48 kHz,
 # stereo. The picture is fitted inside the screen's own size (never enlarged, no black bars added), an HDR source
 # is converted to normal colours, the source's frame rate is kept.

@@ -50,7 +50,7 @@ DEFAULTS = {
             "sidecar_thumb": True, "thumb_width": 240, "thumb_height": 320,
             "tonemap": "hable", "tonemap_npl": 100, "tonemap_desat": 0,
         },
-        "iphone6s": {    # 1334x750 screen; H.264 High, AAC-LC stereo up to 160 kbps at 48 kHz (Apple's stated limits)
+        "iphone6": {    # 1334x750 screen; H.264 High, AAC-LC stereo up to 160 kbps at 48 kHz (Apple's stated limits)
             "libraries": ["movies"], "label": "iphone6", "codec": "libx264", "h264_profile": "high", "level": "4.1",
             "width": 1334, "height": 750, "pad": False, "crf": 18, "maxrate": "10M", "bufsize": "20M", "fps": 0,
             "refs": "", "bframes": "", "preset": "medium", "audio_codec": "libfdk_aac", "audio_bitrate": "160k",

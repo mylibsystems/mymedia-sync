@@ -122,10 +122,10 @@ downloads: ## Import the downloads / inbox stage only
 music: ## Import music only (FLAC + AAC, playlists)
 	@bash "$(ROOT)/sync.sh" music $(MP)
 
-movies: ## Movies only: inbox, desktop and portable copies [PROFILE=iphone6s]
+movies: ## Movies only: inbox, desktop and portable copies [PROFILE=iphone6]
 	@python3 -m mediasync movies $(PF)
 
-tv: ## TV shows only: inbox, desktop and portable copies [PROFILE=iphone6s]
+tv: ## TV shows only: inbox, desktop and portable copies [PROFILE=iphone6]
 	@python3 -m mediasync tv $(PF)
 
 photos: ## Import photos only

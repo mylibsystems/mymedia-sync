@@ -56,12 +56,12 @@ and releases the run lock.
   else on the machine (`nice = 19`, `io_idle = true` on the laptop; `0` / `false` = normal priority).
 * **Portable profiles (`[portable]`, `[profiles.<name>]`).** The portable copy of a movie / episode is built for
   a device: `walkman` (320x240 H.264 Baseline, `Title (Year) [walkman].m4v`, the settings used until 17 Dec 2026) or
-  `iphone6s` (H.264 High fitted inside 1334x750, HDR converted to normal colours, AAC stereo 160 kbps,
+  `iphone6` (H.264 High fitted inside 1334x750, HDR converted to normal colours, AAC stereo 160 kbps,
   `Title (Year) [iphone6].m4v`). `[portable] profile` names the one a run uses; a profile lists the libraries it
-  is for (`iphone6s`: movies and tv) and every other video library is built with `base_profile`. Copies of different
+  is for (`iphone6`: movies and tv) and every other video library is built with `base_profile`. Copies of different
   profiles sit side by side in the same portable folder and none is ever removed or replaced by another. Music
-  and photos have one portable form. `make movies PROFILE=iphone6s` (`python3 -m mediasync movies
-  --profile=iphone6s`) runs the movies alone: their inbox folder, desktop and portable copies, nothing else;
+  and photos have one portable form. `make movies PROFILE=iphone6` (`python3 -m mediasync movies
+  --profile=iphone6`) runs the movies alone: their inbox folder, desktop and portable copies, nothing else;
   `make tv` likewise. `[portable] first` puts names holding a given word at the head of the queue.
 * **Resolution word by width (`[video] label_by_width`, on).** A 3840x1600 film is `[4K]`, not `[2K]`; applies
   to new imports, names in the library stay.
