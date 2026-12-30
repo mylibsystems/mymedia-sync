@@ -110,6 +110,30 @@ library_photos = "month"
 # rescans the new folders). The sync refuses to run while the archive and this setting disagree.
 camera = "model"
 
+[changed]
+# Any change to a photo / video in CAMERA reaches the libraries: when an original's size or modification time
+# differs from what the sync recorded for it (rotated, retagged, re-dated, edited or replaced, e.g. by digiKam
+# writing its metadata into the file), its desktop and portable copies are removed and rebuilt in the same run
+# (logs/rebuilt-changed.csv). The first run only records every original. Nothing is rebuilt when more than
+# max_share of the originals look changed at once (a disk mounted with shifted timestamps must not rebuild the
+# whole library): the run reports it instead.
+rebuild   = true
+max_share = 0.10
+
+[orphans]
+# The photo library holds only what the camera archive holds: a photo / video in the desktop or portable PHOTOS
+# library whose original is no longer in CAMERA (deleted there, e.g. in digiKam) is removed from both libraries
+# at the end of a run and listed in logs/removed-orphans.csv. Nothing is removed when more than max_share of the
+# library would go (an unmounted or half-read archive must never empty the library): the run reports it instead.
+remove    = true
+max_share = 0.10
+# The desktop copy is first moved to <local_root>/<backup_folder>/<day of the run>/ (it may be the only copy left
+# of that picture); the portable copy is simply removed. false = delete both.
+keep_removed  = true
+backup_folder = "backups/library-orphans"
+# A photo that came in through UNSORTED/PHOTOS never had a camera original: it is listed in
+# logs/photos-without-original.csv when it is built and stays in the library.
+
 [imports]
 # Extra backup of every NEW camera original: while it is archived from UNSORTED into CAMERA, the same file is also
 # copied (checksum-verified) to <local_root>/<folder>/<session date>/, one flat folder per sync session named by

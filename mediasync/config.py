@@ -30,6 +30,8 @@ DEFAULTS = {
     "dates": {"video_local_time": True, "archive_folder_for_undated": True, "name_before_file_date": True},
     "layout": {"library_photos": "day", "camera": "date"},
     "imports": {"enabled": True, "folder": "IMPORTS"},
+    "changed": {"rebuild": True, "max_share": 0.10},
+    "orphans": {"remove": True, "max_share": 0.10, "keep_removed": True, "backup_folder": "BACKUPS/library-orphans"},
     # The name on disk of every folder the app knows by a fixed word: the inbox, the camera archive, the inbox's
     # subfolders and the library's (music, movies, tv, photos have the same name in both).
     "folders": {"unsorted": "UNSORTED", "camera": "CAMERA", "downloads": "DOWNLOADS", "music": "MUSIC",
@@ -140,6 +142,12 @@ class Settings:
     camera_layout: str = "date"
     imports_enabled: bool = True
     imports_folder: str = "IMPORTS"
+    changed_rebuild: bool = True
+    changed_max_share: float = 0.10
+    orphans_remove: bool = True
+    orphans_max_share: float = 0.10
+    orphans_keep_removed: bool = True
+    orphans_backup_folder: str = "BACKUPS/library-orphans"          # under local_root
     video_audio_langs: str = "eng ukr rus"
     tv_overrides: str = "tv-overrides.conf"
     video_meta_backfill: bool = True
@@ -324,6 +332,8 @@ def load(path: str | os.PathLike | None = None) -> Settings:
     rot = cfg.get("rotation", {})
     lay = cfg.get("layout", {})
     imp = cfg.get("imports", {})
+    orp = cfg.get("orphans", {})
+    chg = cfg.get("changed", {})
     vid = cfg.get("video", {})
     por = cfg.get("portable", {})
     profiles = {k: dict(v) for k, v in DEFAULTS["profiles"].items()}
@@ -370,6 +380,12 @@ def load(path: str | os.PathLike | None = None) -> Settings:
         library_photos=layout.normalize(lay.get("library_photos", "day")),
         camera_layout=layout.normalize_camera(lay.get("camera", "date")),
         imports_enabled=bool(imp.get("enabled", True)),
+        changed_rebuild=bool(chg.get("rebuild", True)),
+        changed_max_share=float(chg.get("max_share", 0.10)),
+        orphans_remove=bool(orp.get("remove", True)),
+        orphans_max_share=float(orp.get("max_share", 0.10)),
+        orphans_keep_removed=bool(orp.get("keep_removed", True)),
+        orphans_backup_folder=_folder(orp.get("backup_folder"), "BACKUPS/library-orphans"),
         imports_folder=str(imp.get("folder", "IMPORTS") or "").strip().strip("/"),
         video_audio_langs=" ".join(str(vid.get("audio_langs", "eng ukr rus") or "").lower().split()),
         tv_overrides=str(vid.get("tv_overrides", "tv-overrides.conf") or "").strip(),

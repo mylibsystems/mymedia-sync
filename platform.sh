@@ -44,6 +44,8 @@ cpu_count() {
 # ImageMagick helpers (Linux path / non-macOS fallback)
 # ---------------------------------------------------------------------------
 # Return the ImageMagick convert binary name ("magick" on IM7, "convert" on IM6).
+# Profiles ImageMagick drops from what it writes: everything but the colour profile (see image_to_jpeg).
+IM_DROP_METADATA='!icc,!icm,*'
 _im_convert_bin() {
     if command -v magick &>/dev/null; then echo "magick"
     elif command -v convert &>/dev/null; then echo "convert"
@@ -74,7 +76,9 @@ image_to_jpeg() {
             return 1
         fi
         # jpg: prefix forces JPEG output regardless of the staged file's extension.
-        "$im" "${in}[0]" -quality "$q" "jpg:${out}"
+        # ImageMagick never carries the metadata: it cannot read an EXIF block larger than one JPEG segment
+        # (64 KB: OM-1 maker notes) and writes it back damaged. exiftool restores it from the source afterwards.
+        "$im" "${in}[0]" +profile "$IM_DROP_METADATA" -quality "$q" "jpg:${out}"
     fi
 }
 
@@ -94,7 +98,7 @@ image_scale_jpeg() {
             return 1
         fi
         # The trailing '>' makes -resize shrink-only (never enlarge).
-        "$im" "${in}[0]" -resize "${edge}x${edge}>" -quality "$q" "jpg:${out}"
+        "$im" "${in}[0]" -resize "${edge}x${edge}>" +profile "$IM_DROP_METADATA" -quality "$q" "jpg:${out}"
     fi
 }
 
@@ -108,19 +112,36 @@ image_scale_jpeg() {
 # original — possibly rotated — Orientation tag).
 #   * macOS: `sips` already rotates the pixels while converting, so the restored
 #     tag is stale — just reset it to normal without rotating again.
-#   * Linux/ImageMagick: `image_to_jpeg` does NOT auto-orient, so physically
-#     rotate the pixels here (`mogrify -auto-orient` resets the tag to 1 too).
+#   * Linux: the orientation is read with exiftool and the pixels are turned by an
+#     explicit ImageMagick operation; the metadata is then written back by exiftool
+#     from the file as it was. `mogrify -auto-orient` is not used: ImageMagick cannot
+#     read an EXIF block larger than one JPEG segment (64 KB, e.g. OM-1 maker notes),
+#     so it left such photos unrotated and wrote their metadata back damaged.
+#     A file with no rotation to apply is not rewritten at all.
+# Returns 1 (file left as it was) when the rotation could not be applied.
 image_auto_orient() {
     local f="$1"
     if [[ "$OS_NAME" == "macos" ]] && command -v sips &>/dev/null; then
         exiftool -m -overwrite_original -n -Orientation=1 "$f" 2>/dev/null || true
     else
-        local im; im="$(_im_convert_bin)"
+        local im o tmp; local -a op
+        im="$(_im_convert_bin)"
         [[ -n "$im" ]] || return 0
-        if [[ "$im" == "magick" ]]; then
-            magick mogrify -auto-orient "$f" 2>/dev/null || true
+        o="$(exiftool -m -n -s3 -IFD0:Orientation "$f" 2>/dev/null | head -1)"
+        case "$o" in
+            2) op=(-flop) ;;      3) op=(-rotate 180) ;; 4) op=(-flip) ;;      5) op=(-transpose) ;;
+            6) op=(-rotate 90) ;; 7) op=(-transverse) ;; 8) op=(-rotate 270) ;;
+            *) return 0 ;;
+        esac
+        tmp="${f}.orient.jpg"
+        if "$im" "$f" "${op[@]}" +profile "$IM_DROP_METADATA" "jpg:${tmp}" 2>/dev/null && [[ -s "$tmp" ]] \
+           && exiftool -m -q -overwrite_original -n -TagsFromFile "$f" -all:all -IFD1:all= -IFD0:Orientation=1 "$tmp" 2>/dev/null \
+           && [[ "$(exiftool -m -n -s3 -IFD0:Orientation "$tmp" 2>/dev/null | head -1)" == "1" ]]; then
+            mv -f "$tmp" "$f"
         else
-            mogrify -auto-orient "$f" 2>/dev/null || true
+            rm -f "$tmp" "${tmp}_original"
+            echo "[WARN] orientation $o not applied: $f" >&2
+            return 1
         fi
     fi
 }

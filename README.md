@@ -35,6 +35,22 @@ and releases the run lock.
   logs and staging are there too. Ingest copies them from the router (copy only, checksums logged).
   Nothing on the router is moved or deleted, except the library outputs the app rebuilds.
 * **CAMERA is protected.** Never deleted, overwritten or renamed (`mediasync/guard.py`, unit-tested).
+* **The photo library holds only what the camera archive holds.** A photo or video in the desktop or portable
+  PHOTOS library whose original is no longer in `CAMERA` (deleted there, for example in digiKam) is removed from
+  both libraries at the end of a run and listed in `logs/removed-orphans.csv`. The desktop copy is first moved to
+  `<local_root>/BACKUPS/library-orphans/<day>/` (`[orphans] keep_removed`). Nothing is removed when more than
+  `[orphans] max_share` of the library would go, so an unmounted archive never empties the library. A photo that
+  came in through `UNSORTED/PHOTOS` never had a camera original: it is listed in
+  `logs/photos-without-original.csv` and stays.
+* **Any change in CAMERA is applied on the next run.** The sync records the size and modification time of every
+  camera photo / video; when either differs (rotated, retagged, re-dated, edited or replaced, e.g. digiKam writing
+  its metadata into the file) the desktop and portable copies are removed and rebuilt in the same run and the
+  file is listed in `logs/rebuilt-changed.csv` (`[changed] rebuild`). The first run only records. Nothing is
+  rebuilt when more than `[changed] max_share` of the originals look changed at once. A change kept only in
+  digiKam's database is not in the file and cannot be seen.
+* **Rotation and metadata of a photo.** The library JPEG is turned upright and carries all the metadata of its
+  original, written by exiftool. ImageMagick never carries metadata: it cannot read an EXIF block larger than one
+  JPEG segment (OM-1) and wrote it back damaged.
 * **IMPORTS: an extra copy of every new original.** While a new original is archived from UNSORTED into CAMERA
   it is also copied, checksum-verified, to `<local_root>/IMPORTS/<session date>/`: one flat folder per sync
   session, named by the day the run started (`IMPORTS/2026-12-30/`), holding only the files that session

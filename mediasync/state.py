@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS ingested(rel TEXT PRIMARY KEY, size INTEGER, mtime_ns
 CREATE TABLE IF NOT EXISTS history(ts REAL, phase TEXT, units INTEGER, seconds REAL);
 CREATE TABLE IF NOT EXISTS built(arch_rel TEXT PRIMARY KEY, out_rel TEXT);
 CREATE TABLE IF NOT EXISTS rotation(path TEXT PRIMARY KEY, size INTEGER, mtime_ns INTEGER);
+CREATE TABLE IF NOT EXISTS source(rel TEXT PRIMARY KEY, size INTEGER, mtime_ns INTEGER);
 CREATE TABLE IF NOT EXISTS durations(path TEXT PRIMARY KEY, size INTEGER, mtime_ns INTEGER, dur REAL);
 """
 
@@ -104,6 +105,16 @@ class State:
 
     def set_built(self, rows) -> None:
         self._many("INSERT OR REPLACE INTO built VALUES(?,?)", rows)
+
+    def drop_built(self, rels) -> None:
+        self._many("DELETE FROM built WHERE arch_rel=?", [(r,) for r in rels])
+
+    # ---- camera originals as they were when last seen (size, mtime): a change rebuilds the library copies ----
+    def load_source(self) -> dict:
+        return {r: (s, m) for r, s, m in self._all("SELECT rel,size,mtime_ns FROM source")}
+
+    def set_source(self, rows) -> None:
+        self._many("INSERT OR REPLACE INTO source VALUES(?,?,?)", rows)
 
     # ---- history for ETA ------------------------------------------------
     def add_history(self, phase: str, units: int, seconds: float) -> None:

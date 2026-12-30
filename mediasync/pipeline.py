@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import itertools
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -87,6 +88,7 @@ class CamItem:
 
 
 UNRECOVERABLE_FILE = "unrecoverable-originals.csv"
+INBOX_PHOTOS_FILE = "photos-without-original.csv"
 
 
 class Pipeline:
@@ -234,6 +236,7 @@ class Pipeline:
         st.begin_phase("scan", 1, "listing folders")
         st.message = "Listing every input and output folder…"
         self.inv = scan_inventory(self.s, st, self.log, self.stop)
+        self.photos_at_start = set(self.inv.desktop.get("PHOTOS", {}))
         if self.stop.is_set():
             return
         # ingest plan (router listing)
@@ -636,6 +639,7 @@ class Pipeline:
                     continue
                 done += 1
                 self._drop_outputs(rel, built, dates)
+                self._rotated = getattr(self, "_rotated", set()) | {rel}
                 if s.rotation_refresh_thumbnails:
                     rotation.drop_thumbnails(path)
                 self.log.info("rotate", f"{detail} written, as set in digiKam; library copies will be rebuilt", path)
@@ -650,8 +654,10 @@ class Pipeline:
         if done or failed:
             self.log.info("rotate", f"{done} video(s) rotated, {failed} failed")
 
-    def _drop_outputs(self, rel: str, built: dict, dates: dict | None = None) -> None:
-        """Remove the desktop and portable copies made from an archive file that has just changed."""
+    def _drop_outputs(self, rel: str, built: dict, dates: dict | None = None) -> bool:
+        """Remove the desktop and portable copies made from an archive file that has just changed.
+        True when none of them is left."""
+        left = False
         c = (dates or {}).get(rel)
         y, m, d = (c[2], c[3], c[4]) if c else (layout.archive_date(rel) or ("", "", ""))
         stem = os.path.splitext(os.path.basename(rel))[0]
@@ -661,12 +667,68 @@ class Pipeline:
                 path = str(lib_root / out)
                 if os.path.isfile(path):
                     self._remove_damaged(path, "its camera original changed")
+                    left = left or os.path.isfile(path)
+        return not left
+
+    def rebuild_changed(self) -> int:
+        """Any change to a camera original reaches the libraries: an original whose size or modification time
+        differs from what was recorded for it has its desktop and portable copies removed, so this run rebuilds
+        them. An original seen for the first time is only recorded."""
+        s, ctx = self.s, self.ctx
+        self.changed_rebuilt = 0
+        if not getattr(s, "changed_rebuild", True) or self.stop.is_set() or not self.inv or not self.inv.camera:
+            return 0
+        known = ctx.state.load_source()
+        rotated = getattr(self, "_rotated", set())
+        new, changed, total = [], [], 0
+        for rel, size, mt in self.inv.camera:
+            if fsutil.classify(os.path.basename(rel)) not in ("photo", "video"):
+                continue
+            total += 1
+            if rel in rotated:                      # rewritten by this run; its copies are already removed
+                try:
+                    stt = os.stat(s.camera / rel)
+                    new.append((rel, stt.st_size, stt.st_mtime_ns))
+                except OSError:
+                    pass
+                continue
+            k = known.get(rel)
+            if k is None:
+                new.append((rel, size, mt))
+            elif k != (size, mt):
+                changed.append((rel, size, mt, k[0]))
+        ctx.state.set_source(new)
+        if not changed:
+            return 0
+        cap = float(getattr(s, "changed_max_share", 0.10))
+        if len(changed) > cap * total:
+            self.log.warn("changed", f"{len(changed):,} of {total:,} camera originals look changed, more than "
+                                     f"[changed] max_share = {cap:g}: nothing rebuilt (timestamps shifted?)")
+            return 0
+        self.st.message = f"{len(changed):,} camera originals changed: their library copies are rebuilt…"
+        built, dates = ctx.state.load_built(), ctx.state.load_dates()
+        done = []
+        for rel, size, mt, was in changed:
+            if self.stop.is_set():
+                break
+            if not self._drop_outputs(rel, built, dates):
+                continue                            # a copy could not be removed: tried again next run
+            done.append((rel, size, mt))
+            self.log.record("rebuilt-changed.csv", ["time", "file", "size_before", "size_now"],
+                            [time.strftime("%F %T"), rel, was, size])
+        ctx.state.drop_built([r for r, _, _ in done])
+        ctx.state.set_source(done)
+        self.changed_rebuilt = len(done)
+        self.log.info("changed", f"{len(done):,} camera original(s) changed since their library copies were made: "
+                                 f"the copies are rebuilt")
+        return len(done)
 
     # ======================================================================
     # PHASE — desktop
     # ======================================================================
     def phase_desktop(self):
         st = self.st
+        self.rebuild_changed()
         # fresh plan: archive may have grown, desktop listing may have changed
         self.inv.desktop["PHOTOS"] = {r: (sz, mt) for r, sz, mt in fsutil.scan_tree(self.s.desktop("PHOTOS"))}
         items = [c for c in self.plan_camera(self.inv) if c.d_state not in ("ok", "unrecoverable")]
@@ -1060,6 +1122,93 @@ class Pipeline:
                     out.append((lib, rel, detail))
         return sorted(out)
 
+    def _load_inbox_photos(self) -> set:
+        """Library photos / videos built from the UNSORTED/PHOTOS inbox: they never had a camera original."""
+        out: set = set()
+        try:
+            with open(self.s.logs / INBOX_PHOTOS_FILE, newline="") as fh:
+                for r in csv.DictReader(fh):
+                    out.add(r["file"])
+        except (OSError, KeyError):
+            pass
+        return out
+
+    def remove_orphans(self, inv: Inventory, items: list) -> int:
+        """The photo library holds only what the camera archive holds: a photo / video of the desktop or portable
+        PHOTOS library whose original is no longer in the archive is removed. Returns the number of files removed."""
+        s = self.s
+        if not getattr(s, "orphans_remove", True) or getattr(self, "only", None) or self.stop.is_set():
+            return 0
+        if not items or not s.camera.is_dir():
+            return 0                    # no archive listing: nothing can be called an orphan
+        expected = {c.out_rel or c.plain_rel for c in items}
+        known = {c.rel for c in items}
+        # Built in this run from something other than the archive (the UNSORTED/PHOTOS inbox): it never had a
+        # camera original, so it is remembered and stays.
+        inbox = self._load_inbox_photos()
+        start = getattr(self, "photos_at_start", None)
+        if start is not None:
+            for rel in inv.desktop.get("PHOTOS", {}):
+                if rel not in start and rel not in expected and rel not in inbox and is_output_media(rel):
+                    inbox.add(rel)
+                    self.log.record(INBOX_PHOTOS_FILE, ["time", "file"], [time.strftime("%F %T"), rel])
+        expected |= inbox
+        # an archive file that could not be placed this run (no capture date read) keeps whatever carries its name
+        unplaced = {os.path.splitext(os.path.basename(rel))[0].lower() for rel, _, _ in inv.camera
+                    if rel not in known and fsutil.classify(os.path.basename(rel)) in ("photo", "video")}
+        label = s.portable_label("PHOTOS")
+        libs = (("desktop", s.desktop("PHOTOS"), inv.desktop.get("PHOTOS", {}), expected),
+                ("portable", s.portable("PHOTOS"), inv.portable.get("PHOTOS", {}),
+                 {portable_rel("PHOTOS", r, label) for r in expected}))
+        found = []
+        for name, root, listing, exp in libs:
+            for rel in listing:
+                if rel in exp or not is_output_media(rel):
+                    continue
+                stem = os.path.splitext(os.path.basename(rel))[0].lower()
+                if stem in unplaced or re.sub(r"_\d+$", "", stem) in unplaced:
+                    continue
+                found.append((name, root, listing, rel))
+        if not found:
+            return 0
+        total = sum(len(listing) for _, _, listing, _ in libs)
+        if len(found) > s.orphans_max_share * total:
+            self.log.error("orphans", f"{len(found):,} of {total:,} library photos / videos have no original in the "
+                                      f"camera archive: more than [orphans] max_share = {s.orphans_max_share}, so "
+                                      f"nothing is removed. Check that the archive is whole, then raise max_share.")
+            return 0
+        self.st.message = f"Removing {len(found):,} library file(s) whose original left the camera archive…"
+        n = 0
+        keep = (s.local_root / s.orphans_backup_folder / time.strftime("%Y-%m-%d")) \
+            if (s.orphans_keep_removed and s.local_root is not None) else None
+        for name, root, listing, rel in found:
+            path = str(root / rel)
+            try:
+                if keep is not None and name == "desktop":
+                    dst = keep / rel
+                    k = 0
+                    while dst.exists():
+                        k += 1
+                        dst = keep / f"{os.path.splitext(rel)[0]}_{k}{os.path.splitext(rel)[1]}"
+                    os.makedirs(dst.parent, exist_ok=True)
+                    self.ctx.guard.check_write(dst)
+                    shutil.copy2(path, dst)
+                    if os.path.getsize(dst) != os.path.getsize(path):
+                        raise OSError("the kept copy is not whole")
+                self.ctx.guard.remove_file(path)
+            except FileNotFoundError:
+                pass
+            except (OSError, ProtectedPathError) as e:
+                self.log.error("orphans", f"cannot remove: {e}", path)
+                continue
+            self.ctx.verifier.forget(path)
+            listing.pop(rel, None)
+            n += 1
+            self.log.record("removed-orphans.csv", ["time", "library", "file", "reason"],
+                            [time.strftime("%F %T"), name, rel, "original is not in the camera archive"])
+        self.log.info("orphans", f"{n:,} library file(s) removed: their original is no longer in the camera archive")
+        return n
+
     def confirm(self) -> None:
         """Re-scan everything and report what is confirmed complete and what is not."""
         st = self.st
@@ -1069,6 +1218,7 @@ class Pipeline:
         items = self.plan_camera(inv)
         bad = [c for c in items if c.d_state not in ("ok", "unrecoverable")]
         unrec = [c for c in items if c.d_state == "unrecoverable"]
+        orphans = self.remove_orphans(inv, items)
         port = self.plan_portable(inv)
         undated = 0
         lines = [] if getattr(self, "only", None) else [
@@ -1078,6 +1228,11 @@ class Pipeline:
             + (f"   unrecoverable originals: {len(unrec):,}" if unrec else ""),
         ]
         lines.append(f"portable confirmed: {port['ok']:,}   not complete: {len(port['todo']) + len(port['blocked']):,}")
+        if getattr(self, "changed_rebuilt", 0):
+            lines.append(f"rebuilt, their camera original changed: {self.changed_rebuilt:,} (logs/rebuilt-changed.csv)")
+        if orphans:
+            lines.append(f"removed from the libraries, original no longer in the camera archive: {orphans:,} file(s) "
+                         f"(logs/removed-orphans.csv)")
         left = sum(len(v) for k, v in inv.unsorted.items() if k != "CAMERA")
         lines.append(f"inbox: {sum(len(v) for v in inv.unsorted.values()):,} file(s) left")
         for c in bad[:200]:
